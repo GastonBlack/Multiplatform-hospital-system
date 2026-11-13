@@ -1,5 +1,9 @@
 # Local Development
 
+## Administration directories
+
+Active administrators can use `GET /api/doctors` and `GET /api/staff` with validated server-side pagination and optional filters. See [Administration Directories](AdministrationDirectories.md) for exact query parameters, authorization, response schemas, and frontend integration examples.
+
 ## Current Persistence Setup
 
 The API runs locally with .NET 10. PostgreSQL 18.6 runs through the root compose.yaml. EF Core uses the Npgsql provider and a scoped HospitalDbContext, registered in Program.cs.
@@ -14,11 +18,11 @@ Deferred constraint triggers require a matching profile when a transaction commi
 
 Migration validation used a disposable PostgreSQL database: valid patient/doctor/staff creation across separate SaveChanges calls, missing profiles, profile deletion and ownership changes, rollback, deactivation preserving profiles, conflicting concurrent writes, sequence gaps, TRUNCATE rejection, and Down/Up round-trip. This was a temporary integration probe, not a committed test suite or a CI job.
 
-Public patient registration is implemented in PatientRegistrationService, behind IPatientRegistrationService and registered as scoped in Program.cs. RegisterAsync validates RegisterPatientRequest, canonicalizes email through the shared EmailNormalizer, and hashes the unchanged password using ASP.NET Core's PasswordHasher<User>. It creates User with ProfileType.Patient and PendingVerification plus an unverified Patient in one explicit transaction. Both timestamps are assigned in UTC; identification is stored on User, its input remains unchanged and must contain exactly eight ASCII digits. PostgreSQL uniqueness violations for email and identification become ConflictException errors with a message identifying the duplicate; other persistence failures propagate and transaction disposal rolls back uncommitted data. The response contains only UserId, PatientId, and AccountStatus and is returned after commit.
+Public patient registration is implemented in PatientService, behind IPatientService and registered as scoped in Program.cs. RegisterAsync validates RegisterPatientRequest, canonicalizes email through the shared EmailNormalizer, and hashes the unchanged password using ASP.NET Core's PasswordHasher<User>. It creates User with ProfileType.Patient and PendingVerification plus an unverified Patient in one explicit transaction. Both timestamps are assigned in UTC; identification is stored on User, its input remains unchanged and must contain exactly eight ASCII digits. PostgreSQL uniqueness violations for email and identification become ConflictException errors with a message identifying the duplicate; other persistence failures propagate and transaction disposal rolls back uncommitted data. The response contains only UserId, PatientId, and AccountStatus and is returned after commit.
 
 ExceptionHandlingMiddleware is registered before the remaining HTTP middleware. Custom AppException types carry the expected status and error code; ValidationException maps to 400 and DbUpdateConcurrencyException maps to 409. Unknown errors, including other DbUpdateException, InvalidOperationException, and ArgumentException failures, map to 500. ErrorResponse uses camelCase JSON and includes error, message, statusCode, traceId, and a UTC timestamp. Unexpected exception messages are exposed only in Development; Production returns a generic message. Errors are logged, and an already-started response is not overwritten.
 
-PatientsController exposes public POST /api/patients/register and calls IPatientRegistrationService. Successful registration returns 201 with UserId, PatientId, and AccountStatus, without passwords, hashes, or tokens. AccountStatus currently uses the default numeric enum serialization (1 means PendingVerification). ApiController validates request DTOs and returns automatic 400 ValidationProblemDetails responses for invalid input or malformed JSON before invoking the service. Known duplicates become 409 ErrorResponse responses through the exception middleware. These are different error-body shapes; clients should use the HTTP status and the corresponding response fields. Receptionist-created patient registration remains a subsequent implementation step. Registration does not automatically log the patient in. Do not use EnsureCreated. Check-digit arithmetic remains out of scope.
+PatientsController exposes public POST /api/patients/register and calls IPatientService. Successful registration returns 201 with UserId, PatientId, and AccountStatus, without passwords, hashes, or tokens. AccountStatus currently uses the default numeric enum serialization (1 means PendingVerification). ApiController validates request DTOs and returns automatic 400 ValidationProblemDetails responses for invalid input or malformed JSON before invoking the service. Known duplicates become 409 ErrorResponse responses through the exception middleware. These are different error-body shapes; clients should use the HTTP status and the corresponding response fields. Receptionist-created patient registration remains a subsequent implementation step. Registration does not automatically log the patient in. Do not use EnsureCreated. Check-digit arithmetic remains out of scope.
 
 Example request body:
 
@@ -115,7 +119,7 @@ Custom trigger SQL lives in the migration; EF does not generate it from entity m
 
 ## Initial Administrator Seed
 
-DatabaseSeed in Infrastructure/Persistence/Seeds coordinates initial data in one transaction. Feature seeds live under Features/Users/Seeds/UserSeed.cs and Features/Staff/Seeds/StaffSeed.cs. UserSeed creates the account, EmployeeNumberService registers its sequence-generated employee number, and StaffSeed creates the matching Administrator profile. Entity configurations and OnModelCreating only define the schema, without inserting accounts or generating password hashes.
+DatabaseSeed in Infrastructure/Persistence/Seeds coordinates initial data in one transaction. Feature seeds live under Features/Users/Seeds/UserSeed.cs and Features/Staff/Seeds/StaffSeed.cs. UserSeed creates the account, UserService.RegisterEmployeeNumberAsync registers its sequence-generated employee number, and StaffSeed creates the matching Administrator profile. Entity configurations and OnModelCreating only define the schema, without inserting accounts or generating password hashes.
 
 Configure the initial password in development user-secrets, replacing the placeholder with your chosen password of 6-12 characters, matching LoginRequest:
 
@@ -140,7 +144,7 @@ Integration/Infrastructure/DatabaseSeedTests.cs covers concurrent and repeated r
 
 ## Staff Registration
 
-POST /api/staff/register creates receptionists and administrators through StaffController and IStaffRegistrationService. It requires a valid JWT, the current Administrator role, and an Active account under the default authorization policy. Missing or invalid authentication returns 401; other roles and non-active administrators receive 403. Roles and account state are read from PostgreSQL on every protected request, including requests using an older JWT.
+POST /api/staff/register creates receptionists and administrators through StaffController and IStaffService. It requires a valid JWT, the current Administrator role, and an Active account under the default authorization policy. Missing or invalid authentication returns 401; other roles and non-active administrators receive 403. Roles and account state are read from PostgreSQL on every protected request, including requests using an older JWT.
 
 In Swagger, log in with an active administrator and paste the accessToken into Authorize before sending this request:
 
@@ -157,7 +161,7 @@ In Swagger, log in with an active administrator and paste the accessToken into A
 
 Use Receptionist or Administrator for staffRole. Names require 2-120 characters, email at most 150 characters and the shared normalization policy, and password 6-12 characters without trimming. Invalid roles, missing fields, and invalid input return 400. A duplicate email or identification number across any profile returns 409. New staff accounts require nationalIdentificationNumber with exactly eight ASCII digits.
 
-The service creates an Active User with ProfileType Staff, hashes the password with PasswordHasher<User>, and saves the account, EmployeeNumbers registration, and Staff profile in one transaction. EmployeeNumberService in Features/Users/Services is shared with the initial administrator seed and allocates numbers from EmployeeNumberSequence. Sequence values are padded to at least six digits, without truncation; rolled-back allocations may leave gaps. Clients cannot assign identifiers, employee numbers, profile types, or account states.
+The service creates an Active User with ProfileType Staff, hashes the password with PasswordHasher<User>, and saves the account, EmployeeNumbers registration, and Staff profile in one transaction. UserService.RegisterEmployeeNumberAsync in Features/Users/Services is shared with the initial administrator seed and allocates numbers from EmployeeNumberSequence. Sequence values are padded to at least six digits, without truncation; rolled-back allocations may leave gaps. Clients cannot assign identifiers, employee numbers, profile types, or account states.
 
 The 201 response contains userId, staffId, employeeNumber, staffRole, and accountStatus. Role and account status are text; passwords, hashes, and tokens are omitted. The new employee can then use POST /api/auth/login and GET /api/users/me. Apply UserNationalIdentificationLogin before using identification-based registration and login.
 
@@ -165,7 +169,7 @@ Integration/Features/Staff/StaffRegistrationTests.cs verifies persisted creation
 
 ## Doctor Registration
 
-POST /api/doctors/register creates doctor accounts through DoctorsController and IDoctorRegistrationService. It requires a valid JWT, the current Administrator role, and an Active account. The controller combines the default active-account policy with the administrator role restriction. Anonymous or invalid-token requests return 401; other roles and non-active administrators receive 403.
+POST /api/doctors/register creates doctor accounts through DoctorsController and IDoctorService. It requires a valid JWT, the current Administrator role, and an Active account. The controller combines the default active-account policy with the administrator role restriction. Anonymous or invalid-token requests return 401; other roles and non-active administrators receive 403.
 
 Log in as an active administrator, paste the accessToken into Swagger's Authorize dialog, and submit:
 
@@ -182,7 +186,7 @@ Log in as an active administrator, paste the accessToken into Swagger's Authoriz
 
 Names require 2-120 characters, email at most 150 characters and the shared normalization policy, and password 6-12 characters without trimming. MedicalLicenseNumber is required text: exterior whitespace is trimmed, while letter case and leading zeros are preserved. No numeric-only format or license checksum is imposed. Invalid or missing data returns 400. Duplicate email or identification across any account profile, or duplicate medical license, returns 409. New doctor accounts require nationalIdentificationNumber with exactly eight ASCII digits. Suspended and Deactivated doctors retain ownership of their licenses.
 
-The service hashes the password and creates an Active User with ProfileType Doctor, an EmployeeNumbers registration through the shared EmployeeNumberService, and a Doctor profile in one transaction. Failed registrations leave no partial account, number registration, or profile; an allocated sequence value may leave a gap. Identifiers, employee numbers, profile type, and account state are server-owned. The Doctor model and license index already support this operation; apply UserNationalIdentificationLogin for the shared account identification column.
+The service hashes the password and creates an Active User with ProfileType Doctor, an EmployeeNumbers registration through the shared UserService.RegisterEmployeeNumberAsync, and a Doctor profile in one transaction. Failed registrations leave no partial account, number registration, or profile; an allocated sequence value may leave a gap. Identifiers, employee numbers, profile type, and account state are server-owned. The Doctor model and license index already support this operation; apply UserNationalIdentificationLogin for the shared account identification column.
 
 The 201 response contains userId, doctorId, employeeNumber, medicalLicenseNumber, and accountStatus as text. It does not return passwords, hashes, or tokens. The doctor can log in through POST /api/auth/login and read basic account data through GET /api/users/me. Registration does not assign specialties or availability.
 
@@ -221,7 +225,7 @@ The session response preserves userId and sessionId as UUID strings and profileT
 
 Credentials and valid sessions are accepted for every account state, including PendingVerification, Suspended, and Deactivated. AuthenticatedAccount permits authentication lifecycle operations and read-only own-account access. The default policy still requires Active for other protected operations. JWT signature, issuer, audience, expiry, session ownership, and revocation checks remain enforced; current roles and status come from PostgreSQL.
 
-GET /api/users/me returns the caller's UserId, FirstName, LastName, Email, ProfileType, and AccountStatus for any profile or account state. ProfileType and AccountStatus are text. GET /api/patients/me requires the Patient role and returns the caller's patient data and AccountStatus as text in every state. Both derive User.Id from the validated sub claim instead of accepting a user ID. PatientsController delegates to IPatientRegistrationService.GetPatientProfileAsync; UsersController delegates to IUserProfileService.GetProfileAsync. Neither response contains password data.
+GET /api/users/me returns the caller's UserId, FirstName, LastName, Email, ProfileType, and AccountStatus for any profile or account state. ProfileType and AccountStatus are text. GET /api/patients/me requires the Patient role and returns the caller's patient data and AccountStatus as text in every state. Both derive User.Id from the validated sub claim instead of accepting a user ID. PatientsController delegates to IPatientService.GetPatientProfileAsync; UsersController delegates to IUserService.GetProfileAsync. Neither response contains password data.
 
 To inspect the current session, send the following request to the API's HTTPS address, replacing `<accessToken>` with the value returned by login:
 

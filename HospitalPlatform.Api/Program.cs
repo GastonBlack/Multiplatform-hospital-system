@@ -34,10 +34,10 @@ builder.Services.AddDbContext<HospitalDbContext>(options =>
 // Feature Services
 // //////////////////////////////////////////
 builder.Services.AddScoped<IAuthenticationService, AuthenticationService>();
-builder.Services.AddScoped<IDoctorRegistrationService, DoctorRegistrationService>();
-builder.Services.AddScoped<IPatientRegistrationService, PatientRegistrationService>();
-builder.Services.AddScoped<IStaffRegistrationService, StaffRegistrationService>();
-builder.Services.AddScoped<IUserProfileService, UserProfileService>();
+builder.Services.AddScoped<IDoctorService, DoctorService>();
+builder.Services.AddScoped<IPatientService, PatientService>();
+builder.Services.AddScoped<IStaffService, StaffService>();
+builder.Services.AddScoped<IUserService, UserService>();
 
 // //////////////////////////////////////////
 // Authentication

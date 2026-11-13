@@ -158,7 +158,7 @@ Each module owns mutations of its data. Other modules request an operation from 
 
 Cross-module service contracts should expose only the data or operation required by the caller. They should not expose DbContext, DbSet, IQueryable, or mutable tracked entities.
 
-A service interface is added when it defines a boundary used by another module or separates an external dependency. Every concrete service does not automatically need an IService counterpart.
+Each feature's Services folder contains exactly two files: `I<Feature>Service.cs` for its service interface and `<Feature>Service.cs` for the implementation of all its operations. For example, Doctors uses `IDoctorService` and `DoctorService` for registration and directory queries. Do not create separate operation-specific services such as `DoctorDirectoryService` or `DoctorRegistrationService`. Controllers and other features depend on the feature's service interface. Users owns employee-number allocation through `IUserService.RegisterEmployeeNumberAsync`, alongside its other user operations.
 
 For example:
 

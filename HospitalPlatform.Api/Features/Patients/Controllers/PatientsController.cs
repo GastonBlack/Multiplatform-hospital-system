@@ -14,9 +14,9 @@ public class PatientsController : ControllerBase
     // //////////////////////////////////////////
     // Dependencies
     // //////////////////////////////////////////
-    private readonly IPatientRegistrationService _registrationService;
+    private readonly IPatientService _registrationService;
 
-    public PatientsController(IPatientRegistrationService registrationService)
+    public PatientsController(IPatientService registrationService)
     {
         _registrationService = registrationService;
     }

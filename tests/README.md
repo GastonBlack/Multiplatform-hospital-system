@@ -35,6 +35,8 @@ HospitalPlatform.Api.Tests/
 - **Functional:** complete user workflows through production HTTP endpoints. Doctor and staff workflows cover administrator login, employee registration, employee login, own-account reads, assigned permissions, and logout. Database access is limited to test setup and cleanup.
 - **Shared:** reusable test infrastructure, without test cases. The authorization probe is registered only in the test host and is used by integration tests.
 
+`Integration/Features/Directories/DirectoryTests.cs` exercises both administration directories against PostgreSQL: current session/role/status authorization, strict query validation, literal case-insensitive filters, combined filtering, nullable legacy identification, stable pagination, response field allowlists, and safe out-of-range pages.
+
 Use matching namespaces such as `HospitalPlatform.Api.Tests.Unit.Features.Users`. Add feature tests under the appropriate type; keep cross-cutting infrastructure tests in `Integration/Infrastructure`. A test that starts the API or connects to PostgreSQL is not a unit test. Functional tests run against the in-process API and do not automate a browser or mobile client.
 
 ## Run all tests

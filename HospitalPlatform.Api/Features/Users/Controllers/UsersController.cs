@@ -11,9 +11,9 @@ namespace HospitalPlatform.Api.Features.Users.Controllers;
 [Route("api/users")]
 public class UsersController : ControllerBase
 {
-    private readonly IUserProfileService _profileService;
+    private readonly IUserService _profileService;
 
-    public UsersController(IUserProfileService profileService)
+    public UsersController(IUserService profileService)
     {
         _profileService = profileService;
     }

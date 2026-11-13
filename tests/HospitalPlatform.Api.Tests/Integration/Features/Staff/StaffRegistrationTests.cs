@@ -326,7 +326,7 @@ public class StaffRegistrationTests : IAsyncLifetime
             });
         else
         {
-            var employeeNumber = await EmployeeNumberService.RegisterAsync(db, user.Id);
+            var employeeNumber = await scope.ServiceProvider.GetRequiredService<IUserService>().RegisterEmployeeNumberAsync(user.Id);
             if (user.ProfileType == ProfileType.Doctor)
                 db.Doctors.Add(new Doctor { UserId = user.Id, EmployeeNumber = employeeNumber, MedicalLicenseNumber = "LICENSE-TEST" });
             else

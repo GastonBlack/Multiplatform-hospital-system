@@ -49,6 +49,7 @@ public class OpenApiTests
         foreach (var (path, method) in new[]
         {
             ("/api/auth/session", "get"), ("/api/auth/logout", "post"),
+            ("/api/doctors", "get"), ("/api/staff", "get"),
             ("/api/users/me", "get"), ("/api/patients/me", "get"), ("/api/staff/register", "post"),
             ("/api/doctors/register", "post")
         })
@@ -64,6 +65,32 @@ public class OpenApiTests
         Assert.True(paths.GetProperty("/api/staff/register").GetProperty("post").GetProperty("responses").TryGetProperty("201", out _));
         Assert.True(paths.GetProperty("/api/doctors/register").GetProperty("post").GetProperty("responses").TryGetProperty("201", out _));
         Assert.False(json.RootElement.TryGetProperty("security", out var globalSecurity) && globalSecurity.GetArrayLength() > 0);
+    }
+
+    [Theory]
+    [InlineData("/api/doctors", "doctorId", "medicalLicenseNumber")]
+    [InlineData("/api/staff", "staffId", "staffRole")]
+    public async Task OpenApi_DescribesDirectoryQueriesAndSafeResponseSchemas(string path, string idField, string specificField)
+    {
+        await using var factory = CreateFactory("Development");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        using var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var operation = json.RootElement.GetProperty("paths").GetProperty(path).GetProperty("get");
+        var names = operation.GetProperty("parameters").EnumerateArray().Select(parameter => parameter.GetProperty("name").GetString()).ToArray();
+        foreach (var name in new[] { "page", "pageSize", "name", "email", "nationalIdentificationNumber", "employeeNumber", "accountStatus", specificField })
+            Assert.Contains(names, value => string.Equals(value, name, StringComparison.OrdinalIgnoreCase));
+        foreach (var status in new[] { "200", "400", "401", "403" })
+            Assert.True(operation.GetProperty("responses").TryGetProperty(status, out _));
+        var schemas = json.RootElement.GetProperty("components").GetProperty("schemas");
+        var envelopeReference = operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+        var envelope = schemas.GetProperty(envelopeReference.Split('/').Last()).GetProperty("properties");
+        Assert.Equal(new[] { "items", "page", "pageSize", "totalCount", "totalPages" }.Order(), envelope.EnumerateObject().Select(property => property.Name).Order());
+        var itemReference = envelope.GetProperty("items").GetProperty("items").GetProperty("$ref").GetString()!;
+        var item = schemas.GetProperty(itemReference.Split('/').Last()).GetProperty("properties");
+        Assert.Equal(new[] { "userId", idField, "firstName", "lastName", "email", "nationalIdentificationNumber", "employeeNumber", specificField, "accountStatus" }.Order(), item.EnumerateObject().Select(property => property.Name).Order());
+        Assert.Equal("string", item.GetProperty("accountStatus").GetProperty("type").GetString());
     }
 
     private static WebApplicationFactory<Program> CreateFactory(string environment)

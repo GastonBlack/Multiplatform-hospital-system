@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
-using HospitalPlatform.Api.Features.Staff.DTOs;
+using HospitalPlatform.Api.Features.Patients.DTOs;
+using HospitalPlatform.Api.Features.Patients.Models;
 using HospitalPlatform.Api.Features.Users.Models;
-using HospitalPlatform.Api.Features.Users.Services;
 using HospitalPlatform.Api.Features.Users.Validation;
 using HospitalPlatform.Api.Infrastructure.Middleware.Exceptions;
 using HospitalPlatform.Api.Infrastructure.Persistence;
@@ -9,9 +9,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace HospitalPlatform.Api.Features.Staff.Services;
+namespace HospitalPlatform.Api.Features.Patients.Services;
 
-public class StaffRegistrationService : IStaffRegistrationService
+public class PatientService : IPatientService
 {
     // //////////////////////////////////////////
     // Dependencies
@@ -19,7 +19,7 @@ public class StaffRegistrationService : IStaffRegistrationService
     private readonly HospitalDbContext _db;
     private readonly IPasswordHasher<User> _passwordHasher;
 
-    public StaffRegistrationService(HospitalDbContext db, IPasswordHasher<User> passwordHasher)
+    public PatientService(HospitalDbContext db, IPasswordHasher<User> passwordHasher)
     {
         _db = db;
         _passwordHasher = passwordHasher;
@@ -28,7 +28,7 @@ public class StaffRegistrationService : IStaffRegistrationService
     // //////////////////////////////////////////
     // Registration
     // //////////////////////////////////////////
-    public async Task<RegisterStaffResponse> RegisterAsync(RegisterStaffRequest request)
+    public async Task<RegisterPatientResponse> RegisterAsync(RegisterPatientRequest request)
     {
         Validator.ValidateObject(request, new ValidationContext(request), validateAllProperties: true);
         EmailNormalizer.TryNormalize(request.Email, out var normalizedEmail);
@@ -41,42 +41,35 @@ public class StaffRegistrationService : IStaffRegistrationService
             Email = normalizedEmail,
             NationalIdentificationNumber = request.NationalIdentificationNumber,
             PasswordHash = string.Empty,
-            ProfileType = ProfileType.Staff,
-            AccountStatus = AccountStatus.Active,
+            ProfileType = ProfileType.Patient,
+            AccountStatus = AccountStatus.PendingVerification,
             CreatedAt = now,
             UpdatedAt = now
         };
         user.PasswordHash = _passwordHasher.HashPassword(user, request.Password);
 
+        var patient = new Patient
+        {
+            UserId = user.Id,
+            PhoneNumber = request.PhoneNumber,
+            DateOfBirth = request.DateOfBirth
+        };
+
         await using var transaction = await _db.Database.BeginTransactionAsync();
         try
         {
-            var employeeNumber = await EmployeeNumberService.RegisterAsync(_db, user.Id);
-            var staff = new Models.Staff
-            {
-                UserId = user.Id,
-                EmployeeNumber = employeeNumber,
-                StaffRole = request.StaffRole
-            };
             _db.Users.Add(user);
-            _db.Staff.Add(staff);
+            _db.Patients.Add(patient);
             await _db.SaveChangesAsync();
             await transaction.CommitAsync();
-
-            return new RegisterStaffResponse
-            {
-                UserId = user.Id,
-                StaffId = staff.Id,
-                EmployeeNumber = staff.EmployeeNumber,
-                StaffRole = staff.StaffRole.ToString(),
-                AccountStatus = user.AccountStatus.ToString()
-            };
         }
-        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        catch (DbUpdateException exception)
         {
-            SqlState: PostgresErrorCodes.UniqueViolation
-        } databaseError)
-        {
+            var databaseError = exception.InnerException as PostgresException;
+
+            if (databaseError == null || databaseError.SqlState != PostgresErrorCodes.UniqueViolation)
+                throw;
+
             if (databaseError.ConstraintName == "IX_Users_Email")
                 throw new ConflictException("Email is already registered.");
 
@@ -85,5 +78,34 @@ public class StaffRegistrationService : IStaffRegistrationService
 
             throw;
         }
+
+        return new RegisterPatientResponse
+        {
+            UserId = user.Id,
+            PatientId = patient.Id,
+            AccountStatus = user.AccountStatus
+        };
+    }
+
+
+    public async Task<GetPatientProfile> GetPatientProfileAsync(Guid userId)
+    {
+        var patientProfile = await(
+            from patient in _db.Patients
+            join user in _db.Users on patient.UserId equals user.Id
+            where patient.UserId == userId
+            select new GetPatientProfile
+            {
+                FirstName = user.FirstName,
+                LastName = user.LastName,
+                Email = user.Email,
+                NationalIdentificationNumber = user.NationalIdentificationNumber!,
+                PhoneNumber = patient.PhoneNumber,
+                DateOfBirth = patient.DateOfBirth,
+                AccountStatus = user.AccountStatus.ToString()
+            }
+        ).SingleOrDefaultAsync();
+
+        return patientProfile ?? throw new NotFoundException("Patient not found.");
     }
 }

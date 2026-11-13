@@ -1,3 +1,5 @@
+using System.Globalization;
+using HospitalPlatform.Api.Features.Users.Models;
 using HospitalPlatform.Api.Features.Users.DTOs;
 using HospitalPlatform.Api.Infrastructure.Middleware.Exceptions;
 using HospitalPlatform.Api.Infrastructure.Persistence;
@@ -5,11 +7,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalPlatform.Api.Features.Users.Services;
 
-public class UserProfileService : IUserProfileService
+public class UserService : IUserService
 {
     private readonly HospitalDbContext _db;
 
-    public UserProfileService(HospitalDbContext db)
+    public UserService(HospitalDbContext db)
     {
         _db = db;
     }
@@ -28,5 +30,14 @@ public class UserProfileService : IUserProfileService
             }).SingleOrDefaultAsync();
 
         return profile ?? throw new NotFoundException("User not found.");
+    }
+
+    public async Task<string> RegisterEmployeeNumberAsync(Guid userId)
+    {
+        var number = await _db.Database.SqlQueryRaw<long>(
+            "SELECT nextval('\"EmployeeNumberSequence\"') AS \"Value\"").SingleAsync();
+        var employeeNumber = "EMP-" + number.ToString("D6", CultureInfo.InvariantCulture);
+        _db.EmployeeNumbers.Add(new EmployeeNumberRegistration { UserId = userId, EmployeeNumber = employeeNumber });
+        return employeeNumber;
     }
 }

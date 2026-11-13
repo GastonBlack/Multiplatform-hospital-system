@@ -1,5 +1,6 @@
 using HospitalPlatform.Api.Features.Doctors.DTOs;
 using HospitalPlatform.Api.Features.Doctors.Services;
+using HospitalPlatform.Api.Infrastructure.Http;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -13,11 +14,25 @@ public class DoctorsController : ControllerBase
     // //////////////////////////////////////////
     // Dependencies
     // //////////////////////////////////////////
-    private readonly IDoctorRegistrationService _registrationService;
+    private readonly IDoctorService _service;
 
-    public DoctorsController(IDoctorRegistrationService registrationService)
+    public DoctorsController(IDoctorService service)
     {
-        _registrationService = registrationService;
+        _service = service;
+    }
+
+    // //////////////////////////////////////////
+    // Directory
+    // //////////////////////////////////////////
+    [Authorize(Roles = "Administrator")]
+    [HttpGet]
+    [ProducesResponseType<PagedResponse<DoctorDirectoryItem>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedResponse<DoctorDirectoryItem>>> GetDirectory([FromQuery] DoctorDirectoryQuery query, CancellationToken cancellationToken)
+    {
+        return Ok(await _service.GetDirectoryAsync(query, cancellationToken));
     }
 
     // //////////////////////////////////////////
@@ -28,7 +43,7 @@ public class DoctorsController : ControllerBase
     [ProducesResponseType<RegisterDoctorResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<RegisterDoctorResponse>> Register(RegisterDoctorRequest request)
     {
-        var response = await _registrationService.RegisterAsync(request);
+        var response = await _service.RegisterAsync(request);
         return StatusCode(StatusCodes.Status201Created, response);
     }
 }

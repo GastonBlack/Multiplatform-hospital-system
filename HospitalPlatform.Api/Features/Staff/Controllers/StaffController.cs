@@ -1,5 +1,6 @@
 using HospitalPlatform.Api.Features.Staff.DTOs;
 using HospitalPlatform.Api.Features.Staff.Services;
+using HospitalPlatform.Api.Infrastructure.Http;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -13,11 +14,25 @@ public class StaffController : ControllerBase
     // //////////////////////////////////////////
     // Dependencies
     // //////////////////////////////////////////
-    private readonly IStaffRegistrationService _registrationService;
+    private readonly IStaffService _service;
 
-    public StaffController(IStaffRegistrationService registrationService)
+    public StaffController(IStaffService service)
     {
-        _registrationService = registrationService;
+        _service = service;
+    }
+
+    // //////////////////////////////////////////
+    // Directory
+    // //////////////////////////////////////////
+    [Authorize(Roles = "Administrator")]
+    [HttpGet]
+    [ProducesResponseType<PagedResponse<StaffDirectoryItem>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedResponse<StaffDirectoryItem>>> GetDirectory([FromQuery] StaffDirectoryQuery query, CancellationToken cancellationToken)
+    {
+        return Ok(await _service.GetDirectoryAsync(query, cancellationToken));
     }
 
     // //////////////////////////////////////////
@@ -28,7 +43,7 @@ public class StaffController : ControllerBase
     [ProducesResponseType<RegisterStaffResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<RegisterStaffResponse>> Register(RegisterStaffRequest request)
     {
-        var response = await _registrationService.RegisterAsync(request);
+        var response = await _service.RegisterAsync(request);
         return StatusCode(StatusCodes.Status201Created, response);
     }
 }

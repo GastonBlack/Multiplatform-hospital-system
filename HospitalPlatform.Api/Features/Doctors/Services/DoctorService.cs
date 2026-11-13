@@ -1,3 +1,4 @@
+using HospitalPlatform.Api.Infrastructure.Http;
 using System.ComponentModel.DataAnnotations;
 using HospitalPlatform.Api.Features.Doctors.DTOs;
 using HospitalPlatform.Api.Features.Doctors.Models;
@@ -12,18 +13,20 @@ using Npgsql;
 
 namespace HospitalPlatform.Api.Features.Doctors.Services;
 
-public class DoctorRegistrationService : IDoctorRegistrationService
+public class DoctorService : IDoctorService
 {
     // //////////////////////////////////////////
     // Dependencies
     // //////////////////////////////////////////
     private readonly HospitalDbContext _db;
     private readonly IPasswordHasher<User> _passwordHasher;
+    private readonly IUserService _userService;
 
-    public DoctorRegistrationService(HospitalDbContext db, IPasswordHasher<User> passwordHasher)
+    public DoctorService(HospitalDbContext db, IPasswordHasher<User> passwordHasher, IUserService userService)
     {
         _db = db;
         _passwordHasher = passwordHasher;
+        _userService = userService;
     }
 
     // //////////////////////////////////////////
@@ -52,7 +55,7 @@ public class DoctorRegistrationService : IDoctorRegistrationService
         await using var transaction = await _db.Database.BeginTransactionAsync();
         try
         {
-            var employeeNumber = await EmployeeNumberService.RegisterAsync(_db, user.Id);
+            var employeeNumber = await _userService.RegisterEmployeeNumberAsync(user.Id);
             var doctor = new Doctor
             {
                 UserId = user.Id,
@@ -89,5 +92,60 @@ public class DoctorRegistrationService : IDoctorRegistrationService
 
             throw;
         }
+    }
+
+    public async Task<PagedResponse<DoctorDirectoryItem>> GetDirectoryAsync(DoctorDirectoryQuery request, CancellationToken cancellationToken)
+    {
+        var query = from doctor in _db.Doctors.AsNoTracking()
+                    join user in _db.Users.AsNoTracking() on doctor.UserId equals user.Id
+                    select new { Doctor = doctor, User = user };
+
+        if (!string.IsNullOrWhiteSpace(request.Name))
+        {
+            var name = request.Name.Trim().ToLowerInvariant();
+            query = query.Where(row => row.User.FirstName.ToLower().Contains(name) || row.User.LastName.ToLower().Contains(name) ||
+                (row.User.FirstName + " " + row.User.LastName).ToLower().Contains(name));
+        }
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var email = request.Email.Trim().ToLowerInvariant();
+            query = query.Where(row => row.User.Email.ToLower().Contains(email));
+        }
+        if (!string.IsNullOrWhiteSpace(request.NationalIdentificationNumber))
+            query = query.Where(row => row.User.NationalIdentificationNumber == request.NationalIdentificationNumber);
+        if (!string.IsNullOrWhiteSpace(request.EmployeeNumber))
+        {
+            var employeeNumber = request.EmployeeNumber.Trim().ToLowerInvariant();
+            query = query.Where(row => row.Doctor.EmployeeNumber.ToLower().Contains(employeeNumber));
+        }
+        if (!string.IsNullOrWhiteSpace(request.MedicalLicenseNumber))
+        {
+            var license = request.MedicalLicenseNumber.Trim().ToLowerInvariant();
+            query = query.Where(row => row.Doctor.MedicalLicenseNumber.ToLower().Contains(license));
+        }
+        if (!string.IsNullOrWhiteSpace(request.AccountStatus))
+        {
+            var status = Enum.Parse<AccountStatus>(request.AccountStatus.Trim());
+            query = query.Where(row => row.User.AccountStatus == status);
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var offset = (request.Page - 1L) * request.PageSize;
+        var items = offset >= totalCount ? [] : await query
+            .OrderBy(row => row.User.LastName).ThenBy(row => row.User.FirstName).ThenBy(row => row.Doctor.Id)
+            .Skip((int)offset).Take(request.PageSize)
+            .Select(row => new DoctorDirectoryItem
+            {
+                UserId = row.User.Id, DoctorId = row.Doctor.Id,
+                FirstName = row.User.FirstName, LastName = row.User.LastName, Email = row.User.Email,
+                NationalIdentificationNumber = row.User.NationalIdentificationNumber,
+                EmployeeNumber = row.Doctor.EmployeeNumber, MedicalLicenseNumber = row.Doctor.MedicalLicenseNumber,
+                AccountStatus = row.User.AccountStatus.ToString()
+            }).ToListAsync(cancellationToken);
+
+        return new PagedResponse<DoctorDirectoryItem>
+        {
+            Items = items, Page = request.Page, PageSize = request.PageSize, TotalCount = totalCount
+        };
     }
 }
