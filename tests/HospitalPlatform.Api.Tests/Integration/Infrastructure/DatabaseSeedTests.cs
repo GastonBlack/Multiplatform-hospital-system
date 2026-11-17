@@ -136,11 +136,140 @@ public class DatabaseSeedTests : IAsyncLifetime
         Assert.Equal(0, await db.EmployeeNumbers.CountAsync());
     }
 
-    private async Task SeedAsync(string password)
+    [Fact]
+    public async Task Seed_WithTestData_CreatesAllProfilesAndAllowsLoginWithCurrentPermissions()
+    {
+        await SeedAsync("Initial1!");
+        await SeedAsync("Initial1!", true, "TestPass1!");
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+        Assert.Equal(99, await db.Users.CountAsync());
+        Assert.Equal(32, await db.Doctors.CountAsync());
+        Assert.Equal(34, await db.Staff.CountAsync());
+        Assert.Equal(33, await db.Patients.CountAsync());
+        Assert.Equal(66, await db.EmployeeNumbers.CountAsync());
+        var patients = await db.Patients.Join(db.Users, patient => patient.UserId, user => user.Id, (patient, user) => new { Patient = patient, User = user }).ToListAsync();
+        foreach (var patient in patients)
+        {
+            Assert.Equal(patient.User.AccountStatus != AccountStatus.PendingVerification, patient.Patient.IdentityVerifiedAt != null && patient.Patient.IdentityVerifiedByUserId != null);
+            if (patient.Patient.IdentityVerifiedByUserId != null)
+                Assert.Equal(StaffRole.Receptionist, (await db.Staff.SingleAsync(staff => staff.UserId == patient.Patient.IdentityVerifiedByUserId)).StaffRole);
+        }
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var users = await db.Users.Where(user => user.Email.EndsWith("@example.test")).ToListAsync();
+        var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+        foreach (var user in users)
+        {
+            Assert.NotEqual("TestPass1!", user.PasswordHash);
+            Assert.Equal(PasswordVerificationResult.Success, hasher.VerifyHashedPassword(user, user.PasswordHash, "TestPass1!"));
+            using var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest { NationalIdentificationNumber = user.NationalIdentificationNumber!, Password = "TestPass1!" });
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            var tokens = await login.Content.ReadFromJsonAsync<AuthenticationResponse>();
+            Assert.NotNull(tokens);
+            using var sessionRequest = new HttpRequestMessage(HttpMethod.Get, "/api/auth/session");
+            sessionRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+            using var session = await client.SendAsync(sessionRequest);
+            Assert.Equal(HttpStatusCode.OK, session.StatusCode);
+            using var adminRequest = new HttpRequestMessage(HttpMethod.Get, "/api/staff");
+            adminRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+            using var directory = await client.SendAsync(adminRequest);
+            var isAdministrator = await db.Staff.AnyAsync(staff => staff.UserId == user.Id && staff.StaffRole == StaffRole.Administrator);
+            Assert.Equal(isAdministrator && user.AccountStatus == AccountStatus.Active ? HttpStatusCode.OK : HttpStatusCode.Forbidden, directory.StatusCode);
+        }
+        Assert.Equal(98, users.Select(user => user.PasswordHash).Distinct().Count());
+
+        var administratorToken = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest
+        {
+            NationalIdentificationNumber = "80000005", Password = "TestPass1!"
+        });
+        using (administratorToken)
+        {
+            var tokens = await administratorToken.Content.ReadFromJsonAsync<AuthenticationResponse>();
+            Assert.NotNull(tokens);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        }
+        foreach (var (resource, count) in new[] { ("doctors", 32), ("staff", 34) })
+        {
+            using var first = await client.GetAsync($"/api/{resource}");
+            using var second = await client.GetAsync($"/api/{resource}?page=2");
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+            using var firstBody = System.Text.Json.JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+            using var secondBody = System.Text.Json.JsonDocument.Parse(await second.Content.ReadAsStringAsync());
+            Assert.Equal(25, firstBody.RootElement.GetProperty("items").GetArrayLength());
+            Assert.Equal(count - 25, secondBody.RootElement.GetProperty("items").GetArrayLength());
+            Assert.Equal(count, secondBody.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Equal(2, secondBody.RootElement.GetProperty("totalPages").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task Seed_WithTestData_RepeatedAndConcurrentRunsPreserveExistingAccounts()
+    {
+        await SeedAsync("Initial1!", true, "TestPass1!");
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+        var administrator = await db.Users.SingleAsync(user => user.Email == "emma.administrator@example.test");
+        var staff = await db.Staff.SingleAsync(profile => profile.UserId == administrator.Id);
+        administrator.AccountStatus = AccountStatus.Suspended;
+        staff.StaffRole = StaffRole.Receptionist;
+        await db.SaveChangesAsync();
+        var hashes = await db.Users.ToDictionaryAsync(user => user.Id, user => user.PasswordHash);
+        var employeeNumbers = await db.EmployeeNumbers.ToDictionaryAsync(number => number.UserId, number => number.EmployeeNumber);
+
+        await Task.WhenAll(SeedAsync("Replace1!", true, "Changed1!"), SeedAsync("Replace1!", true, "Changed2!"));
+        await db.Entry(administrator).ReloadAsync();
+        await db.Entry(staff).ReloadAsync();
+        Assert.Equal(AccountStatus.Suspended, administrator.AccountStatus);
+        Assert.Equal(StaffRole.Receptionist, staff.StaffRole);
+        Assert.Equal(99, await db.Users.CountAsync());
+        foreach (var user in await db.Users.AsNoTracking().ToListAsync())
+            Assert.Equal(hashes[user.Id], user.PasswordHash);
+        foreach (var number in await db.EmployeeNumbers.AsNoTracking().ToListAsync())
+            Assert.Equal(employeeNumbers[number.UserId], number.EmployeeNumber);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("short")]
+    [InlineData("this-password-is-too-long")]
+    public async Task Seed_WithInvalidTestPassword_RollsBackTheWholeSeed(string? password)
+    {
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => SeedAsync("Initial1!", true, password));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+        Assert.Equal(0, await db.Users.CountAsync());
+        Assert.Equal(0, await db.EmployeeNumbers.CountAsync());
+    }
+
+    [Fact]
+    public async Task Seed_WithTestIdentificationCollision_RollsBackWithoutChangingExistingAccount()
+    {
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        using var registration = await client.PostAsJsonAsync("/api/patients/register", new RegisterPatientRequest
+        {
+            FirstName = "Existing", LastName = "Patient", Email = "existing@example.test", Password = "Ab1!_?xy",
+            NationalIdentificationNumber = "80000008", PhoneNumber = "+598 99 123 456", DateOfBirth = new DateOnly(2000, 1, 1)
+        });
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SeedAsync("Initial1!", true, "TestPass1!"));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+        var user = await db.Users.SingleAsync();
+        Assert.Equal("existing@example.test", user.Email);
+        Assert.Equal(ProfileType.Patient, user.ProfileType);
+        Assert.Equal(0, await db.Staff.CountAsync());
+        Assert.Equal(0, await db.Doctors.CountAsync());
+        Assert.Equal(0, await db.EmployeeNumbers.CountAsync());
+    }
+
+    private async Task SeedAsync(string password, bool includeTestData = false, string? testPassword = null)
     {
         using var scope = factory.Services.CreateScope();
         await DatabaseSeed.SeedAsync(
             scope.ServiceProvider.GetRequiredService<HospitalDbContext>(),
-            scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>(), password, "90000001");
+            scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>(), password, "90000001", includeTestData, testPassword);
     }
 }

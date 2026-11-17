@@ -93,6 +93,18 @@ public class OpenApiTests
         Assert.Equal("string", item.GetProperty("accountStatus").GetProperty("type").GetString());
     }
 
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Testing")]
+    public void TestSeed_OutsideDevelopment_IsRejectedBeforeDatabaseAccess(string environment)
+    {
+        using var factory = CreateFactory(environment).WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["seed"] = "true", ["seed-test-data"] = "true" })));
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Equal("Test data can only be seeded in Development.", exception.Message);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(string environment)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

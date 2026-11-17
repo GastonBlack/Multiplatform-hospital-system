@@ -146,6 +146,10 @@ if (app.Environment.IsDevelopment())
 // //////////////////////////////////////////
 if (app.Configuration.GetValue<bool>("seed"))
 {
+    var includeTestData = app.Configuration.GetValue<bool>("seed-test-data");
+    if (includeTestData && !app.Environment.IsDevelopment())
+        throw new InvalidOperationException("Test data can only be seeded in Development.");
+
     var password = app.Configuration["DatabaseSeed:Administrator:Password"]
         ?? throw new InvalidOperationException("Configure DatabaseSeed:Administrator:Password before running the database seed.");
     var nationalIdentificationNumber = app.Configuration["DatabaseSeed:Administrator:NationalIdentificationNumber"]
@@ -155,7 +159,8 @@ if (app.Configuration.GetValue<bool>("seed"))
         var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
         var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
         await db.Database.MigrateAsync();
-        await DatabaseSeed.SeedAsync(db, passwordHasher, password, nationalIdentificationNumber);
+        await DatabaseSeed.SeedAsync(db, passwordHasher, password, nationalIdentificationNumber,
+            includeTestData, app.Configuration["DatabaseSeed:Test:Password"]);
     }
     app.Logger.LogInformation("Database seed completed.");
     await app.DisposeAsync();
