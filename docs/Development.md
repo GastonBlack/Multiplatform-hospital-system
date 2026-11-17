@@ -1,12 +1,72 @@
 # Local Development
 
+## API and PostgreSQL with Docker Compose
+
+The root Compose stack runs PostgreSQL and the .NET API. The frontend stays in its own project and connects to `https://localhost:7109`. Docker Desktop must use Linux containers.
+
+For a fresh checkout, copy `.env.example` to `.env` and replace the database password, JWT signing key, and initial administrator credentials. Preserve an existing `.env` and its database password. Keep the JWT key stable and use at least 32 random characters. Administrator/test passwords must contain 6–12 characters; identification must contain eight ASCII digits. `FRONTEND_ORIGIN` is the frontend origin without a trailing slash.
+
+```powershell
+# Fresh checkout only; do not overwrite an existing .env.
+Copy-Item .env.example .env
+python scripts/initialize_development_https.py
+docker compose up --build -d
+docker compose ps -a
+```
+
+Compose passes `.env` values to containers as environment variables. The API container does not load the file itself and does not use the host's user-secrets. `Dockerfile` uses a .NET 10 SDK build stage and an ASP.NET runtime stage running as the non-root application user. `.dockerignore` excludes local build outputs, Git history, tests, and the root `.env` from the build context.
+
+HTTPS preparation requires Python 3 and the .NET SDK on the host. The script uses `dotnet dev-certs` to export/trust the localhost development certificate, writes an encrypted private-key PFX to `.certificates/localhost.pfx`, and exports only its public certificate to `.certificates/localhost.crt`. A generated password is saved only in the ignored `.env`. The directory is ignored by Git and Docker builds and mounted read-only into the API container. No certificate or private key is baked into the image. Existing unrelated `.env` values are preserved.
+
+Run the script once before the first Compose startup, and again when the development certificate needs renewal. Each run updates the exported certificate and password; follow it with `docker compose up --build -d` so the container receives the matching password. The initializer does not require the HTTPS certificate. This follows Microsoft's [development certificate export](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-dev-certs) and [HTTPS Compose configuration](https://learn.microsoft.com/en-us/aspnet/core/security/docker-compose-https?view=aspnetcore-10.0) conventions.
+
+Startup order is PostgreSQL healthy, then `api-init` successfully finished, then `api`. The initialization container uses the same image to apply pending migrations and run the existing administrator seed. Its normal final state is `Exited (0)`. It does not reset existing accounts. The server process itself still does not migrate or seed on startup. `SEED_TEST_DATA=false` leaves optional test accounts disabled; set it to `true` and configure `TEST_ACCOUNT_PASSWORD` to enable them during initialization.
+
+This uses Compose's [`service_healthy` and `service_completed_successfully` conditions](https://docs.docker.com/compose/how-tos/startup-order/). The local PostgreSQL connection uses password authentication with `GSS Encryption Mode=Disable`, avoiding an unnecessary Kerberos library lookup in the runtime image, as described in the [Npgsql documentation](https://www.npgsql.org/doc/security.html#GSS-session-encryption).
+
+Addresses:
+
+- API: `https://localhost:7109` (override host port with `API_HTTPS_PORT`).
+- Swagger: `https://localhost:7109/swagger`.
+- HTTP: `http://localhost:5085` (override with `API_PORT`), redirected to the configured host HTTPS port.
+- Frontend origin allowed by CORS: `FRONTEND_ORIGIN`, default `http://localhost:3000`.
+- API-to-database connection inside Docker: `postgres:5432`.
+- Host database tools and host-run tests: `127.0.0.1:15432`.
+
+This Compose file is for local Development and publishes API/database ports on loopback only. Kestrel serves HTTPS on container port 8443 and HTTP on 8080. Its HTTPS redirect port is the published host port, not 8443. It does not load launchSettings.json or require `-lp https`. Avoid running the host API on the same ports. The existing `postgres_data` named volume is retained. Changing `POSTGRES_PASSWORD` does not reset credentials in an initialized database; changing seed credentials does not reset existing accounts either.
+
+The separate frontend should set `API_BASE_URL=https://localhost:7109`. Browser trust and Node.js trust are distinct. If server-side Node requests do not trust the local certificate, start the frontend with the public certificate in `NODE_EXTRA_CA_CERTS` (set it before Node starts):
+
+```powershell
+# Run from the separate frontend repository, with the backend as a sibling directory.
+$env:NODE_EXTRA_CA_CERTS = (Resolve-Path "../Multiplatform-hospital-system/.certificates/localhost.crt").Path
+npm run dev
+```
+
+This extends Node's trusted certificates and retains TLS validation; it does not disable certificate verification. See [Node.js certificate configuration](https://nodejs.org/learn/http/enterprise-network-configuration). Never give the frontend the PFX file or its password. The localhost development certificate is for local use, not production deployment.
+
+```powershell
+# Inspect startup, rebuild after code changes, or stop without deleting data.
+docker compose logs --tail 100 api-init api
+docker compose up --build -d
+docker compose stop
+```
+
+To run the initializer again explicitly (including optional test data if enabled in `.env`):
+
+```powershell
+docker compose run --rm api-init
+```
+
+To apply changed `.env` values, use `docker compose up -d`; a plain `restart` does not recreate container environment variables. `docker compose down` removes containers/network while retaining the named database volume. Do not use `down --volumes` unless intentionally deleting the database.
+
 ## Administration directories
 
 Active administrators can use `GET /api/doctors` and `GET /api/staff` with validated server-side pagination and optional filters. See [Administration Directories](AdministrationDirectories.md) for exact query parameters, authorization, response schemas, and frontend integration examples.
 
 ## Current Persistence Setup
 
-The API runs locally with .NET 10. PostgreSQL 18.6 runs through the root compose.yaml. EF Core uses the Npgsql provider and a scoped HospitalDbContext, registered in Program.cs.
+The API can run with .NET 10 on the host or through the root Compose stack alongside PostgreSQL 18.6. EF Core uses the Npgsql provider and a scoped HospitalDbContext, registered in Program.cs. The sections below also describe the optional host-based workflow.
 
 HospitalDbContext exposes Users and Patients and loads their IEntityTypeConfiguration mappings from Infrastructure/Persistence/Configurations. User enums are stored as constrained text; email and account identification numbers are unique across all profiles. NationalIdentificationNumber now belongs to User; the new migration copies existing patient identifiers before removing their old column. Patient has a unique UserId and a composite account/profile-type foreign key. Its fixed ProfileType is initialized to Patient with a private setter so EF can order account/profile inserts together. It is a persistence discriminator, not an independently editable profile field. Verification fields must be absent or populated together, and referenced accounts use restrictive deletion.
 
@@ -53,7 +113,7 @@ Copy-Item .env.example .env
 Start and inspect the database from the repository root:
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres
 docker compose ps
 ```
 
@@ -69,7 +129,7 @@ Changing POSTGRES_PASSWORD in .env does not change a password in an already init
 
 ## API Connection
 
-The local .env is consumed by Compose; ASP.NET Core does not load it automatically. The API reads ConnectionStrings:HospitalDatabase from its normal configuration sources. In Development, use user-secrets for the connection string. This keeps local credentials outside the repository; user-secrets is development storage, not a production secret vault.
+For a host-run API, the local .env is consumed by Compose; ASP.NET Core does not load it automatically. The API reads ConnectionStrings:HospitalDatabase from its normal configuration sources. Use user-secrets for the host Development connection string. The container workflow above instead receives environment variables from Compose. Both keep local credentials outside the repository; user-secrets is development storage, not a production secret vault.
 
 Use the same password as .env:
 
@@ -141,6 +201,46 @@ The initial account uses FirstName Default, LastName Administrator, email admini
 If any Administrator profile already exists, seeding leaves accounts, credentials, statuses, and employee numbers unchanged. A transaction-scoped Staff table lock serializes concurrent initialization. Account, employee registration, and Staff profile commit together; uniqueness or deferred-constraint failures roll the entire seed back. The seed never converts an existing patient or doctor account to administrator.
 
 Integration/Infrastructure/DatabaseSeedTests.cs covers concurrent and repeated runs, preserved credentials and account state, login and administrator authorization with the generated account, rejected passwords, sequence values beyond six digits, and rollback when the seed email belongs to a patient. Tests use isolated databases and never seed hospital_platform.
+
+### Optional development test accounts
+
+See [Test User Directory](TestUsers.md) for the complete readable list of names, login identification numbers, emails, roles, and initial account states for all test accounts.
+
+`Infrastructure/Persistence/Seeds/TestSeed.cs` defines 98 synthetic accounts: 32 doctors, 33 staff members (including four administrators), and 33 patients. Together with the initial administrator, a fresh database contains 99 users and 34 staff members. Doctor and staff directories each have two pages at the default page size of 25. `DatabaseSeed` invokes it only when explicitly requested with `--seed-test-data true`. The application rejects this option outside Development, before applying migrations. Normal startup and the regular administrator seed do not create test accounts.
+
+Configure a shared test-account password of 6–12 characters in user-secrets, then run the seed (replace the password placeholder):
+
+```powershell
+dotnet user-secrets set "DatabaseSeed:Test:Password" "<test-password>" --project HospitalPlatform.Api
+dotnet run --project HospitalPlatform.Api -- --environment Development --seed true --seed-test-data true
+```
+
+The existing `DatabaseSeed:Administrator:Password` and `DatabaseSeed:Administrator:NationalIdentificationNumber` settings are still required for the initial administrator. The test password is separate, is hashed with `PasswordHasher<User>` for each account, and is never stored in source. Log in using the identification number and the configured test password.
+
+| Identification | Email | Profile / role | Account status |
+| --- | --- | --- | --- |
+| `80000001` | `alice.doctor@example.test` | Doctor | Active |
+| `80000002` | `brian.doctor@example.test` | Doctor | Suspended |
+| `80000003` | `carol.receptionist@example.test` | Staff / Receptionist | Active |
+| `80000004` | `david.receptionist@example.test` | Staff / Receptionist | Deactivated |
+| `80000005` | `emma.administrator@example.test` | Staff / Administrator | Active |
+| `80000006` | `frank.patient@example.test` | Patient | Active |
+| `80000007` | `grace.patient@example.test` | Patient | PendingVerification |
+| `80000008` | `henry.patient@example.test` | Patient | Suspended |
+
+The original eight accounts remain unchanged. Another 30 accounts per profile use these identifiers and emails:
+
+| Profile | Identification range | Email range |
+| --- | --- | --- |
+| Doctor | `80100001`–`80100030` | `doctor01@example.test`–`doctor30@example.test` |
+| Staff | `80200001`–`80200030` | `staff01@example.test`–`staff30@example.test` |
+| Patient | `80300001`–`80300030` | `patient01@example.test`–`patient30@example.test` |
+
+Staff 10, 20, and 30 are active administrators; other generated staff are receptionists. The data includes active, suspended, deactivated, and pending-verification accounts for permission testing. All new accounts use the configured test password; existing accounts retain their passwords. Run the same seed command again to add the additional accounts to an already-seeded database.
+
+These are synthetic eight-digit identifiers for local testing, not verified real identity documents. Active and suspended test patients have identity-verification records referencing a test receptionist; pending patients remain unverified. Employees receive numbers from the shared sequence; doctors receive unique `TEST-MED-<identification>` licenses. Every account has exactly one profile; no standalone profile-less users are created.
+
+Repeated runs skip accounts with the same email, identification, and profile type, preserving their password, role, state, and employee number. They do not reset test accounts. A conflicting email, identification, or license aborts the transaction rather than modifying an unrelated account. The initial administrator and all new test accounts commit or roll back together. The existing Staff table lock serializes simultaneous seeds. Tests verify both the normal seed and optional test data using isolated databases.
 
 ## Staff Registration
 
@@ -269,14 +369,14 @@ Unit/Features contains isolated tests without an HTTP host or database; Users/Em
 
 Shared/Infrastructure/HospitalApiFactory.cs owns the reusable host, isolated signing key, and database lifecycle. AuthorizationProbeController is loaded only by the test host for integration authorization checks. WebApplicationFactory starts the real Program entry point in Testing with the generated database; the public partial Program declaration exposes that entry point. The HTTPS client address avoids testing redirects instead of endpoint behavior. xUnit (xunit.v3) runs through Microsoft.Testing.Platform, selected in global.json.
 
-Each database-backed case creates a separate hospital_test_<random UUID> database, applies the actual EF migrations, and removes that database after stopping its host. Tests never seed or truncate hospital_platform. Start Docker Desktop and run docker compose up -d --wait before integration or functional tests. HOSPITAL_TEST_CONNECTION_STRING overrides the API's development connection secret; server credentials must allow creating and dropping databases. Signing keys are generated per test host, so CI does not need a signing secret. Unit tests do not require Docker or database credentials.
+Each database-backed case creates a separate hospital_test_<random UUID> database, applies the actual EF migrations, and removes that database after stopping its host. Tests never seed or truncate hospital_platform. Start Docker Desktop and run docker compose up -d --wait postgres before integration or functional tests. HOSPITAL_TEST_CONNECTION_STRING overrides the API's development connection secret; server credentials must allow creating and dropping databases. Signing keys are generated per test host, so CI does not need a signing secret. Unit tests do not require Docker or database credentials.
 
 Fact marks one case; Theory plus InlineData runs multiple cases. Namespace-based class filters select Unit, Integration, Functional, or a feature without changing the test runner. Only the existing xUnit1051 cancellation-token recommendation is suppressed. GitHub Actions builds the solution and runs all test types after push.
 
 To run everything from the repository root:
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres
 dotnet test --solution HospitalPlatform.sln --configuration Release
 ```
 

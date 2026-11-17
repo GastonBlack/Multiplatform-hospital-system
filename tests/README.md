@@ -44,7 +44,7 @@ Use matching namespaces such as `HospitalPlatform.Api.Tests.Unit.Features.Users`
 From the repository root, start PostgreSQL and run the solution:
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres
 dotnet test --solution HospitalPlatform.sln --configuration Release
 ```
 

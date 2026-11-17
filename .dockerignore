@@ -1,0 +1,9 @@
+**
+!global.json
+!HospitalPlatform.Api/
+!HospitalPlatform.Api/**
+**/bin/
+**/obj/
+**/.certificates/
+**/*.pfx
+**/*.key
