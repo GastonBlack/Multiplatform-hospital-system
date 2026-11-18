@@ -35,6 +35,18 @@ public class StaffController : ControllerBase
         return Ok(await _service.GetDirectoryAsync(query, cancellationToken));
     }
 
+    [Authorize(Roles = "Administrator")]
+    [HttpGet("{staffId}")]
+    [ProducesResponseType<StaffDirectoryItem>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<StaffDirectoryItem>> GetById(Guid staffId, CancellationToken cancellationToken)
+    {
+        return Ok(await _service.GetByIdAsync(staffId, cancellationToken));
+    }
+
     // //////////////////////////////////////////
     // Registration
     // //////////////////////////////////////////

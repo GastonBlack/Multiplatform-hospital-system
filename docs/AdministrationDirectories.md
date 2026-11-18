@@ -11,6 +11,24 @@ Missing, invalid, expired, or revoked authentication returns `401`. Authenticate
 
 Registration endpoints and authentication contracts are unchanged. In particular, `GET /api/auth/session` retains numeric `profileType` and `accountStatus` values.
 
+## Employee details
+
+- `GET /api/doctors/{doctorId}`: one doctor account and profile.
+- `GET /api/staff/{staffId}`: one staff account and profile, including receptionists and administrators.
+
+Both detail endpoints require the same current Administrator role, Active caller account, and valid session as the directories. An active administrator can inspect a target account in any state.
+
+Use the profile UUID (`doctorId` or `staffId`) returned by registration or the directory, not `userId`, employee number, or national identification. Identification remains an exact directory filter; it may be null on legacy accounts and is personal information.
+
+A successful request returns `200` with one object using exactly the corresponding directory item schema below, without a pagination envelope. Data is read from PostgreSQL on every request. No password hashes, credentials, tokens, or session records are exposed.
+
+A well-formed UUID without a matching profile returns `404` using the standard error envelope (`error: "not_found"`). This includes a user UUID or an ID belonging to the other profile type. A malformed UUID returns `400` with `ValidationProblemDetails`. Authentication and authorization failures remain `401` and `403`.
+
+```http
+GET /api/doctors/bc714ca2-714d-41fb-aa0d-69ca05afed10
+GET /api/staff/d7232528-0291-4340-939f-d53419f7a857
+```
+
 ## Query parameters
 
 | Parameter | Endpoints | Behavior |

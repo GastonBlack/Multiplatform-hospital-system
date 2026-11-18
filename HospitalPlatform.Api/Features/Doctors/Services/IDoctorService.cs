@@ -6,5 +6,6 @@ namespace HospitalPlatform.Api.Features.Doctors.Services;
 public interface IDoctorService
 {
     Task<RegisterDoctorResponse> RegisterAsync(RegisterDoctorRequest request);
+    Task<DoctorDirectoryItem> GetByIdAsync(Guid doctorId, CancellationToken cancellationToken);
     Task<PagedResponse<DoctorDirectoryItem>> GetDirectoryAsync(DoctorDirectoryQuery request, CancellationToken cancellationToken);
 }

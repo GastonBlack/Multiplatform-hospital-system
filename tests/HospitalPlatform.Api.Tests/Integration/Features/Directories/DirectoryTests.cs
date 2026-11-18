@@ -123,6 +123,47 @@ public class DirectoryTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("doctors", "doctorId")]
+    [InlineData("staff", "staffId")]
+    public async Task Detail_ReturnsCurrentProfileIncludingInactiveAccountsAndLegacyIdentification(string resource, string idField)
+    {
+        var directory = await ReadAsync($"/api/{resource}");
+        foreach (var item in directory.GetProperty("items").EnumerateArray())
+        {
+            var detail = await ReadAsync($"/api/{resource}/{item.GetProperty(idField).GetGuid()}");
+            Assert.Equal(item.GetRawText(), detail.GetRawText());
+        }
+
+        var target = directory.GetProperty("items")[0];
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+            var user = await db.Users.SingleAsync(user => user.Id == target.GetProperty("userId").GetGuid());
+            user.FirstName = "Updated";
+            await db.SaveChangesAsync();
+        }
+        var updated = await ReadAsync($"/api/{resource}/{target.GetProperty(idField).GetGuid()}");
+        Assert.Equal("Updated", updated.GetProperty("firstName").GetString());
+    }
+
+    [Theory]
+    [InlineData("doctors", "staff", "staffId")]
+    [InlineData("staff", "doctors", "doctorId")]
+    public async Task Detail_RejectsMissingProfilesUserIdsAndOtherProfileIds(string resource, string otherResource, string otherIdField)
+    {
+        var other = (await ReadAsync($"/api/{otherResource}")).GetProperty("items")[0];
+        foreach (var id in new[] { Guid.NewGuid(), Guid.Empty, _administratorId, other.GetProperty(otherIdField).GetGuid() })
+        {
+            using var response = await GetAsync($"/api/{resource}/{id}", _token);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("not_found", error.GetProperty("error").GetString());
+        }
+        using var malformed = await GetAsync($"/api/{resource}/not-a-guid", _token);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+    }
+
+    [Theory]
     [InlineData("doctors")]
     [InlineData("staff")]
     public async Task Directory_PaginatesWithStableOrderingAndSafeLargePages(string resource)
@@ -257,8 +298,11 @@ public class DirectoryTests : IAsyncLifetime
     {
         foreach (var resource in new[] { "doctors", "staff" })
         {
-            using var response = await GetAsync($"/api/{resource}", token);
-            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            foreach (var path in new[] { $"/api/{resource}", $"/api/{resource}/{Guid.NewGuid()}" })
+            {
+                using var response = await GetAsync(path, token);
+                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            }
         }
     }
 
@@ -293,8 +337,11 @@ public class DirectoryTests : IAsyncLifetime
         }
         foreach (var resource in new[] { "doctors", "staff" })
         {
-            using var response = await GetAsync($"/api/{resource}", _token);
-            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            foreach (var path in new[] { $"/api/{resource}", $"/api/{resource}/{Guid.NewGuid()}" })
+            {
+                using var response = await GetAsync(path, _token);
+                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            }
         }
     }
 
@@ -318,8 +365,11 @@ public class DirectoryTests : IAsyncLifetime
         }
         foreach (var resource in new[] { "doctors", "staff" })
         {
-            using var response = await GetAsync($"/api/{resource}", _token);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            foreach (var path in new[] { $"/api/{resource}", $"/api/{resource}/{Guid.NewGuid()}" })
+            {
+                using var response = await GetAsync(path, _token);
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            }
         }
     }
 
@@ -354,8 +404,11 @@ public class DirectoryTests : IAsyncLifetime
         }
         foreach (var resource in new[] { "doctors", "staff" })
         {
-            using var response = await GetAsync($"/api/{resource}", token);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            foreach (var path in new[] { $"/api/{resource}", $"/api/{resource}/{Guid.NewGuid()}" })
+            {
+                using var response = await GetAsync(path, token);
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            }
         }
     }
 }

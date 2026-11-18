@@ -91,6 +91,23 @@ public class StaffService : IStaffService
         }
     }
 
+    public async Task<StaffDirectoryItem> GetByIdAsync(Guid staffId, CancellationToken cancellationToken)
+    {
+        var result = await (from staff in _db.Staff.AsNoTracking()
+                            join user in _db.Users.AsNoTracking() on staff.UserId equals user.Id
+                            where staff.Id == staffId
+                            select new StaffDirectoryItem
+                            {
+                                UserId = user.Id, StaffId = staff.Id,
+                                FirstName = user.FirstName, LastName = user.LastName, Email = user.Email,
+                                NationalIdentificationNumber = user.NationalIdentificationNumber,
+                                EmployeeNumber = staff.EmployeeNumber, StaffRole = staff.StaffRole.ToString(),
+                                AccountStatus = user.AccountStatus.ToString()
+                            }).SingleOrDefaultAsync(cancellationToken);
+
+        return result ?? throw new NotFoundException("Staff member was not found.");
+    }
+
     public async Task<PagedResponse<StaffDirectoryItem>> GetDirectoryAsync(StaffDirectoryQuery request, CancellationToken cancellationToken)
     {
         var query = from staff in _db.Staff.AsNoTracking()

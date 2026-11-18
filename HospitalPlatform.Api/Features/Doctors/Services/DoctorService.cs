@@ -94,6 +94,23 @@ public class DoctorService : IDoctorService
         }
     }
 
+    public async Task<DoctorDirectoryItem> GetByIdAsync(Guid doctorId, CancellationToken cancellationToken)
+    {
+        var result = await (from doctor in _db.Doctors.AsNoTracking()
+                            join user in _db.Users.AsNoTracking() on doctor.UserId equals user.Id
+                            where doctor.Id == doctorId
+                            select new DoctorDirectoryItem
+                            {
+                                UserId = user.Id, DoctorId = doctor.Id,
+                                FirstName = user.FirstName, LastName = user.LastName, Email = user.Email,
+                                NationalIdentificationNumber = user.NationalIdentificationNumber,
+                                EmployeeNumber = doctor.EmployeeNumber, MedicalLicenseNumber = doctor.MedicalLicenseNumber,
+                                AccountStatus = user.AccountStatus.ToString()
+                            }).SingleOrDefaultAsync(cancellationToken);
+
+        return result ?? throw new NotFoundException("Doctor was not found.");
+    }
+
     public async Task<PagedResponse<DoctorDirectoryItem>> GetDirectoryAsync(DoctorDirectoryQuery request, CancellationToken cancellationToken)
     {
         var query = from doctor in _db.Doctors.AsNoTracking()

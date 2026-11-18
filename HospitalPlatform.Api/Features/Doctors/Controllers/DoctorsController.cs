@@ -35,6 +35,18 @@ public class DoctorsController : ControllerBase
         return Ok(await _service.GetDirectoryAsync(query, cancellationToken));
     }
 
+    [Authorize(Roles = "Administrator")]
+    [HttpGet("{doctorId}")]
+    [ProducesResponseType<DoctorDirectoryItem>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DoctorDirectoryItem>> GetById(Guid doctorId, CancellationToken cancellationToken)
+    {
+        return Ok(await _service.GetByIdAsync(doctorId, cancellationToken));
+    }
+
     // //////////////////////////////////////////
     // Registration
     // //////////////////////////////////////////

@@ -50,6 +50,7 @@ public class OpenApiTests
         {
             ("/api/auth/session", "get"), ("/api/auth/logout", "post"),
             ("/api/doctors", "get"), ("/api/staff", "get"),
+            ("/api/doctors/{doctorId}", "get"), ("/api/staff/{staffId}", "get"),
             ("/api/users/me", "get"), ("/api/patients/me", "get"), ("/api/staff/register", "post"),
             ("/api/doctors/register", "post")
         })
@@ -91,6 +92,29 @@ public class OpenApiTests
         var item = schemas.GetProperty(itemReference.Split('/').Last()).GetProperty("properties");
         Assert.Equal(new[] { "userId", idField, "firstName", "lastName", "email", "nationalIdentificationNumber", "employeeNumber", specificField, "accountStatus" }.Order(), item.EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal("string", item.GetProperty("accountStatus").GetProperty("type").GetString());
+    }
+
+    [Theory]
+    [InlineData("/api/doctors/{doctorId}", "doctorId", "DoctorDirectoryItem")]
+    [InlineData("/api/staff/{staffId}", "staffId", "StaffDirectoryItem")]
+    public async Task OpenApi_DescribesDetailIdentifiersAndResponses(string path, string idField, string schemaName)
+    {
+        await using var factory = CreateFactory("Development");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        using var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var operation = json.RootElement.GetProperty("paths").GetProperty(path).GetProperty("get");
+        var parameter = Assert.Single(operation.GetProperty("parameters").EnumerateArray());
+        Assert.Equal(idField, parameter.GetProperty("name").GetString());
+        Assert.Equal("path", parameter.GetProperty("in").GetString());
+        Assert.True(parameter.GetProperty("required").GetBoolean());
+        Assert.Equal("uuid", parameter.GetProperty("schema").GetProperty("format").GetString());
+        foreach (var status in new[] { "200", "400", "401", "403", "404" })
+            Assert.True(operation.GetProperty("responses").TryGetProperty(status, out _));
+        var reference = operation.GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString();
+        Assert.Equal($"#/components/schemas/{schemaName}", reference);
     }
 
     [Theory]
