@@ -51,6 +51,7 @@ public class OpenApiTests
             ("/api/auth/session", "get"), ("/api/auth/logout", "post"),
             ("/api/doctors", "get"), ("/api/staff", "get"),
             ("/api/doctors/{doctorId}", "get"), ("/api/staff/{staffId}", "get"),
+            ("/api/doctors/{doctorId}", "put"), ("/api/staff/{staffId}", "put"),
             ("/api/users/me", "get"), ("/api/patients/me", "get"), ("/api/staff/register", "post"),
             ("/api/doctors/register", "post")
         })

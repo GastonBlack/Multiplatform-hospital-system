@@ -7,5 +7,6 @@ public interface IDoctorService
 {
     Task<RegisterDoctorResponse> RegisterAsync(RegisterDoctorRequest request);
     Task<DoctorDirectoryItem> GetByIdAsync(Guid doctorId, CancellationToken cancellationToken);
+    Task UpdateAsync(Guid doctorId, UpdateDoctorRequest request, CancellationToken cancellationToken);
     Task<PagedResponse<DoctorDirectoryItem>> GetDirectoryAsync(DoctorDirectoryQuery request, CancellationToken cancellationToken);
 }

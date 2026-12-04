@@ -111,6 +111,37 @@ public class DoctorService : IDoctorService
         return result ?? throw new NotFoundException("Doctor was not found.");
     }
 
+    public async Task UpdateAsync(Guid doctorId, UpdateDoctorRequest request, CancellationToken cancellationToken)
+    {
+        Validator.ValidateObject(request, new ValidationContext(request), validateAllProperties: true);
+        var doctor = await _db.Doctors.SingleOrDefaultAsync(doctor => doctor.Id == doctorId, cancellationToken)
+            ?? throw new NotFoundException("Doctor was not found.");
+
+        await _userService.UpdateEmployeeDetailsAsync(doctor.UserId, request, cancellationToken);
+        doctor.MedicalLicenseNumber = request.MedicalLicenseNumber.Trim();
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        } databaseError)
+        {
+            if (databaseError.ConstraintName == "IX_Users_Email")
+                throw new ConflictException("Email is already registered.");
+
+            if (databaseError.ConstraintName == "IX_Users_NationalIdentificationNumber")
+                throw new ConflictException("Identification number is already registered.");
+
+            if (databaseError.ConstraintName == "IX_Doctors_MedicalLicenseNumber")
+                throw new ConflictException("Medical license number is already registered.");
+
+            throw;
+        }
+    }
+
     public async Task<PagedResponse<DoctorDirectoryItem>> GetDirectoryAsync(DoctorDirectoryQuery request, CancellationToken cancellationToken)
     {
         var query = from doctor in _db.Doctors.AsNoTracking()

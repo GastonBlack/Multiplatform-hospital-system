@@ -163,6 +163,111 @@ public class DirectoryTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
     }
 
+    private async Task<HttpResponseMessage> UpdateAsync(string path, Dictionary<string, object?> body, string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body) };
+        if (token is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await _client.SendAsync(request);
+    }
+
+    private static Dictionary<string, object?> EmployeeUpdate(string resource)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["firstName"] = "Updated", ["lastName"] = "Employee", ["email"] = " Updated@Example.com ",
+            ["nationalIdentificationNumber"] = "00001234"
+        };
+        if (resource == "doctors")
+            body["medicalLicenseNumber"] = " MED-UPDATED ";
+        return body;
+    }
+
+    [Theory]
+    [InlineData("doctors", "doctorId", "Suspended")]
+    [InlineData("staff", "staffId", "Deactivated")]
+    public async Task Update_PersistsLegacyEmployeeChangesAndPreservesAccountState(string resource, string idField, string status)
+    {
+        var original = (await ReadAsync($"/api/{resource}?accountStatus={status}")).GetProperty("items")[0];
+        var path = $"/api/{resource}/{original.GetProperty(idField).GetGuid()}";
+        var body = EmployeeUpdate(resource);
+        body["nationalIdentificationNumber"] = null;
+        using var legacy = await UpdateAsync(path, body, _token);
+        Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
+
+        body["nationalIdentificationNumber"] = "00001234";
+        using var response = await UpdateAsync(path, body, _token);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        var updated = await ReadAsync(path);
+        foreach (var field in new[] { "userId", idField, "employeeNumber", "accountStatus" })
+            Assert.Equal(original.GetProperty(field).GetString(), updated.GetProperty(field).GetString());
+        Assert.Equal("Updated", updated.GetProperty("firstName").GetString());
+        Assert.Equal("Employee", updated.GetProperty("lastName").GetString());
+        Assert.Equal("updated@example.com", updated.GetProperty("email").GetString());
+        Assert.Equal("00001234", updated.GetProperty("nationalIdentificationNumber").GetString());
+        if (resource == "doctors")
+            Assert.Equal("MED-UPDATED", updated.GetProperty("medicalLicenseNumber").GetString());
+        else
+            Assert.Equal(original.GetProperty("staffRole").GetString(), updated.GetProperty("staffRole").GetString());
+
+        await LoginAsync("00001234");
+        body["nationalIdentificationNumber"] = null;
+        using var removeIdentification = await UpdateAsync(path, body, _token);
+        Assert.Equal(HttpStatusCode.BadRequest, removeIdentification.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("doctors", "doctorId", "email", " EMPLOYEE3@EXAMPLE.COM ")]
+    [InlineData("staff", "staffId", "nationalIdentificationNumber", "01234567")]
+    [InlineData("doctors", "doctorId", "medicalLicenseNumber", " MED-%_\\1 ")]
+    public async Task Update_RejectsUniqueConflictsWithoutSavingAnyChanges(string resource, string idField, string field, string value)
+    {
+        var original = (await ReadAsync($"/api/{resource}?name=Zoe")).GetProperty("items")[0];
+        var path = $"/api/{resource}/{original.GetProperty(idField).GetGuid()}";
+        var body = EmployeeUpdate(resource);
+        body[field] = value;
+
+        using var response = await UpdateAsync(path, body, _token);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(original.GetRawText(), (await ReadAsync(path)).GetRawText());
+    }
+
+    [Theory]
+    [InlineData("doctors", "doctorId", "accountStatus")]
+    [InlineData("staff", "staffId", "staffRole")]
+    public async Task Update_RequiresActiveAdministratorAndRejectsInvalidRequests(string resource, string idField, string extraField)
+    {
+        var original = (await ReadAsync($"/api/{resource}?name=Ana")).GetProperty("items")[0];
+        var path = $"/api/{resource}/{original.GetProperty(idField).GetGuid()}";
+        var body = EmployeeUpdate(resource);
+        using var anonymous = await UpdateAsync(path, body, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var receptionist = await UpdateAsync(path, body, await LoginAsync("01234568"));
+        Assert.Equal(HttpStatusCode.Forbidden, receptionist.StatusCode);
+        using var missing = await UpdateAsync($"/api/{resource}/{Guid.NewGuid()}", body, _token);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        body[extraField] = "Administrator";
+        using var unknownField = await UpdateAsync(path, body, _token);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownField.StatusCode);
+        body.Remove(extraField);
+        body["nationalIdentificationNumber"] = "";
+        using var invalidIdentification = await UpdateAsync(path, body, _token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidIdentification.StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HospitalDbContext>();
+            (await db.Users.SingleAsync(user => user.Id == _administratorId)).AccountStatus = AccountStatus.Suspended;
+            await db.SaveChangesAsync();
+        }
+
+        using var inactive = await UpdateAsync(path, EmployeeUpdate(resource), _token);
+        Assert.Equal(HttpStatusCode.Forbidden, inactive.StatusCode);
+    }
+
     [Theory]
     [InlineData("doctors")]
     [InlineData("staff")]

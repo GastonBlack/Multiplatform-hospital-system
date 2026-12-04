@@ -29,6 +29,19 @@ GET /api/doctors/bc714ca2-714d-41fb-aa0d-69ca05afed10
 GET /api/staff/d7232528-0291-4340-939f-d53419f7a857
 ```
 
+## Editing employee details
+
+- `PUT /api/doctors/{doctorId}` updates a doctor's editable details.
+- `PUT /api/staff/{staffId}` updates a staff member's editable details.
+
+Both require an active administrator and a valid session. An active administrator can edit a target account in any state. Use the profile UUID from the directory or registration.
+
+Send all editable fields: `firstName`, `lastName`, `email`, and `nationalIdentificationNumber`. For doctors also send `medicalLicenseNumber`. The names and email follow the registration rules. The API normalizes the email and trims the medical license.
+
+National identification accepts exactly eight ASCII digits, including leading zeros. Send `null` only for an account that already lacks identification. Updating an existing identification changes the number used at the next login. The API rejects fields outside this contract, including password, employee number, role, profile type, and account status.
+
+Success returns `204 No Content`. Call the detail GET to read the updated record. Invalid fields or UUID syntax return `400`; missing authentication returns `401`; insufficient permissions return `403`; and an unknown profile UUID returns `404`. A duplicate email, identification number, or medical license returns `409` with the standard error envelope. Conflicts leave all fields unchanged.
+
 ## Query parameters
 
 | Parameter | Endpoints | Behavior |

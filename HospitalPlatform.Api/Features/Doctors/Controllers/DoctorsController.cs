@@ -1,6 +1,7 @@
 using HospitalPlatform.Api.Features.Doctors.DTOs;
 using HospitalPlatform.Api.Features.Doctors.Services;
 using HospitalPlatform.Api.Infrastructure.Http;
+using HospitalPlatform.Api.Infrastructure.Middleware.Responses;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -45,6 +46,20 @@ public class DoctorsController : ControllerBase
     public async Task<ActionResult<DoctorDirectoryItem>> GetById(Guid doctorId, CancellationToken cancellationToken)
     {
         return Ok(await _service.GetByIdAsync(doctorId, cancellationToken));
+    }
+
+    [Authorize(Roles = "Administrator")]
+    [HttpPut("{doctorId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Update(Guid doctorId, UpdateDoctorRequest request, CancellationToken cancellationToken)
+    {
+        await _service.UpdateAsync(doctorId, request, cancellationToken);
+        return NoContent();
     }
 
     // //////////////////////////////////////////

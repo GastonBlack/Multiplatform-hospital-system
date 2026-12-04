@@ -2,6 +2,7 @@ using HospitalPlatform.Api.Infrastructure.Http;
 using HospitalPlatform.Api.Features.Staff.Models;
 using System.ComponentModel.DataAnnotations;
 using HospitalPlatform.Api.Features.Staff.DTOs;
+using HospitalPlatform.Api.Features.Users.DTOs;
 using HospitalPlatform.Api.Features.Users.Models;
 using HospitalPlatform.Api.Features.Users.Services;
 using HospitalPlatform.Api.Features.Users.Validation;
@@ -106,6 +107,35 @@ public class StaffService : IStaffService
                             }).SingleOrDefaultAsync(cancellationToken);
 
         return result ?? throw new NotFoundException("Staff member was not found.");
+    }
+
+    public async Task UpdateAsync(Guid staffId, UpdateEmployeeRequest request, CancellationToken cancellationToken)
+    {
+        Validator.ValidateObject(request, new ValidationContext(request), validateAllProperties: true);
+        var userId = await _db.Staff.Where(staff => staff.Id == staffId)
+            .Select(staff => (Guid?)staff.UserId)
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException("Staff member was not found.");
+
+        await _userService.UpdateEmployeeDetailsAsync(userId, request, cancellationToken);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        } databaseError)
+        {
+            if (databaseError.ConstraintName == "IX_Users_Email")
+                throw new ConflictException("Email is already registered.");
+
+            if (databaseError.ConstraintName == "IX_Users_NationalIdentificationNumber")
+                throw new ConflictException("Identification number is already registered.");
+
+            throw;
+        }
     }
 
     public async Task<PagedResponse<StaffDirectoryItem>> GetDirectoryAsync(StaffDirectoryQuery request, CancellationToken cancellationToken)
