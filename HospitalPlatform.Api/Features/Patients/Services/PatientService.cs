@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using HospitalPlatform.Api.Features.Patients.DTOs;
 using HospitalPlatform.Api.Features.Patients.Models;
 using HospitalPlatform.Api.Features.Users.Models;
+using HospitalPlatform.Api.Features.Users.Services;
 using HospitalPlatform.Api.Features.Users.Validation;
 using HospitalPlatform.Api.Infrastructure.Middleware.Exceptions;
 using HospitalPlatform.Api.Infrastructure.Persistence;
@@ -19,10 +20,13 @@ public class PatientService : IPatientService
     private readonly HospitalDbContext _db;
     private readonly IPasswordHasher<User> _passwordHasher;
 
-    public PatientService(HospitalDbContext db, IPasswordHasher<User> passwordHasher)
+    private readonly IUserService _users;
+
+    public PatientService(HospitalDbContext db, IPasswordHasher<User> passwordHasher, IUserService users)
     {
         _db = db;
         _passwordHasher = passwordHasher;
+        _users = users;
     }
 
     // //////////////////////////////////////////
@@ -87,6 +91,39 @@ public class PatientService : IPatientService
         };
     }
 
+
+    public async Task<PatientLookupResponse> FindByIdentificationAsync(string nationalIdentificationNumber, CancellationToken cancellationToken)
+    {
+        var result = await (
+            from patient in _db.Patients
+            join user in _db.Users on patient.UserId equals user.Id
+            where user.NationalIdentificationNumber == nationalIdentificationNumber
+            select new PatientLookupResponse(
+                patient.Id, user.Id, user.FirstName, user.LastName, user.NationalIdentificationNumber!,
+                user.AccountStatus, patient.IdentityVerifiedAt)
+        ).SingleOrDefaultAsync(cancellationToken);
+
+        return result ?? throw new NotFoundException("Patient not found.");
+    }
+
+    public async Task VerifyIdentityAsync(Guid receptionistId, Guid patientId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        var userId = await _db.Patients.Where(patient => patient.Id == patientId)
+            .Select(patient => (Guid?)patient.UserId).SingleOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException("Patient not found.");
+
+        var now = DateTimeOffset.UtcNow;
+        await _users.ActivateVerifiedPatientAsync(receptionistId, userId, now, cancellationToken);
+        var patient = await _db.Patients.SingleAsync(patient => patient.Id == patientId, cancellationToken);
+        if (patient.IdentityVerifiedAt != null)
+            throw new ConflictException("The patient's identity has already been verified.");
+
+        patient.IdentityVerifiedAt = now;
+        patient.IdentityVerifiedByUserId = receptionistId;
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
 
     public async Task<GetPatientProfile> GetPatientProfileAsync(Guid userId)
     {

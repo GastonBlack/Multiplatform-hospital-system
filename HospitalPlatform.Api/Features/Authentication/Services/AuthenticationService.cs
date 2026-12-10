@@ -178,6 +178,14 @@ public class AuthenticationService : IAuthenticationService
     // //////////////////////////////////////////
     // Logout
     // //////////////////////////////////////////
+    // The caller holds the account lock and owns the transaction.
+    public Task RevokeUserSessionsAsync(Guid userId, DateTimeOffset revokedAt, CancellationToken cancellationToken)
+    {
+        return _db.AuthenticationSessions
+            .Where(session => session.UserId == userId && session.RevokedAt == null && session.ExpiresAt > revokedAt)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(session => session.RevokedAt, revokedAt), cancellationToken);
+    }
+
     public async Task LogoutAsync(Guid userId, Guid sessionId)
     {
         await using var transaction = await _db.Database.BeginTransactionAsync();

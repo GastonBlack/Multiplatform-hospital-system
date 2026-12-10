@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using HospitalPlatform.Api.Features.Authentication.Services;
+using HospitalPlatform.Api.Features.Staff.Models;
 using HospitalPlatform.Api.Features.Users.Models;
 using HospitalPlatform.Api.Features.Users.DTOs;
 using HospitalPlatform.Api.Features.Users.Validation;
@@ -13,9 +15,73 @@ public class UserService : IUserService
 {
     private readonly HospitalDbContext _db;
 
-    public UserService(HospitalDbContext db)
+    private readonly IAuthenticationService _authentication;
+
+    public UserService(HospitalDbContext db, IAuthenticationService authentication)
     {
         _db = db;
+        _authentication = authentication;
+    }
+
+    public async Task SuspendAsync(Guid actorId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await LockAccountForChangeAsync(actorId, userId, StaffRole.Administrator, cancellationToken);
+        if (user.AccountStatus is not (AccountStatus.PendingVerification or AccountStatus.Active or AccountStatus.Deactivated))
+            throw new ConflictException("The account cannot be suspended from its current status.");
+
+        var now = DateTimeOffset.UtcNow;
+        user.AccountStatus = AccountStatus.Suspended;
+        user.UpdatedAt = now;
+        await _authentication.RevokeUserSessionsAsync(userId, now, cancellationToken);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task ReactivateAsync(Guid actorId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await LockAccountForChangeAsync(actorId, userId, StaffRole.Administrator, cancellationToken);
+        if (user.AccountStatus is not (AccountStatus.Suspended or AccountStatus.Deactivated))
+            throw new ConflictException("The account cannot be reactivated from its current status.");
+
+        if (user.ProfileType == ProfileType.Patient && !await _db.Patients.AnyAsync(
+                patient => patient.UserId == userId && patient.IdentityVerifiedAt != null, cancellationToken))
+            throw new ConflictException("The patient's identity must be verified before reactivation.");
+
+        user.AccountStatus = AccountStatus.Active;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task ActivateVerifiedPatientAsync(Guid receptionistId, Guid userId, DateTimeOffset verifiedAt, CancellationToken cancellationToken)
+    {
+        var user = await LockAccountForChangeAsync(receptionistId, userId, StaffRole.Receptionist, cancellationToken);
+        if (user.AccountStatus == AccountStatus.PendingVerification)
+        {
+            user.AccountStatus = AccountStatus.Active;
+            user.UpdatedAt = verifiedAt;
+        }
+    }
+
+    private async Task<User> LockAccountForChangeAsync(Guid actorId, Guid userId, StaffRole role, CancellationToken cancellationToken)
+    {
+        var users = await _db.Users.FromSqlInterpolated(
+            $"SELECT * FROM \"Users\" WHERE \"Id\" IN ({actorId}, {userId}) ORDER BY \"Id\" FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        var actor = users.SingleOrDefault(user => user.Id == actorId);
+        if (actor?.AccountStatus != AccountStatus.Active || actor.ProfileType != ProfileType.Staff)
+            throw new ForbiddenException("An active account with the required role is required.");
+
+        var staff = await _db.Staff.FromSqlInterpolated(
+            $"SELECT * FROM \"Staff\" WHERE \"UserId\" = {actorId} FOR SHARE")
+            .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+        if (staff?.StaffRole != role)
+            throw new ForbiddenException("An active account with the required role is required.");
+
+        return users.SingleOrDefault(user => user.Id == userId)
+            ?? throw new NotFoundException("User not found.");
     }
 
     public async Task<GetUserProfile> GetProfileAsync(Guid userId)
@@ -48,12 +114,14 @@ public class UserService : IUserService
         user.UpdatedAt = DateTimeOffset.UtcNow;
     }
 
-    public async Task<string> RegisterEmployeeNumberAsync(Guid userId)
+    public Task<string> RegisterEmployeeNumberAsync(Guid userId) => RegisterEmployeeNumberAsync(_db, userId);
+
+    internal static async Task<string> RegisterEmployeeNumberAsync(HospitalDbContext db, Guid userId)
     {
-        var number = await _db.Database.SqlQueryRaw<long>(
+        var number = await db.Database.SqlQueryRaw<long>(
             "SELECT nextval('\"EmployeeNumberSequence\"') AS \"Value\"").SingleAsync();
         var employeeNumber = "EMP-" + number.ToString("D6", CultureInfo.InvariantCulture);
-        _db.EmployeeNumbers.Add(new EmployeeNumberRegistration { UserId = userId, EmployeeNumber = employeeNumber });
+        db.EmployeeNumbers.Add(new EmployeeNumberRegistration { UserId = userId, EmployeeNumber = employeeNumber });
         return employeeNumber;
     }
 }

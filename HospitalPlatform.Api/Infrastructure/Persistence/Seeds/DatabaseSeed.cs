@@ -29,7 +29,7 @@ public static class DatabaseSeed
                 throw new ArgumentException("Administrator identification number must contain exactly eight digits.", nameof(nationalIdentificationNumber));
 
             var user = UserSeed.ConfigureUser(db, passwordHasher, password, nationalIdentificationNumber);
-            var employeeNumber = await new UserService(db).RegisterEmployeeNumberAsync(user.Id);
+            var employeeNumber = await UserService.RegisterEmployeeNumberAsync(db, user.Id);
             StaffSeed.ConfigureAdministrator(db, user.Id, employeeNumber);
 
             await db.SaveChangesAsync();

@@ -43,7 +43,6 @@ public static class TestSeed
                 index % 3 == 0 ? AccountStatus.PendingVerification : index % 5 == 0 ? AccountStatus.Suspended : AccountStatus.Active, null));
         }
         Guid? receptionistId = null;
-        var userService = new UserService(db);
 
         foreach (var account in accounts)
         {
@@ -82,7 +81,7 @@ public static class TestSeed
             }
             else
             {
-                var employeeNumber = await userService.RegisterEmployeeNumberAsync(user.Id);
+                var employeeNumber = await UserService.RegisterEmployeeNumberAsync(db, user.Id);
                 if (account.Profile == ProfileType.Doctor)
                     db.Doctors.Add(new Doctor { UserId = user.Id, EmployeeNumber = employeeNumber, MedicalLicenseNumber = $"TEST-MED-{account.Identification}" });
                 else
