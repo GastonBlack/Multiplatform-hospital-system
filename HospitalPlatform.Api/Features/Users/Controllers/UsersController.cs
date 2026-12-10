@@ -35,6 +35,21 @@ public class UsersController : ControllerBase
 
     [Authorize]
     [Authorize(Roles = "Administrator")]
+    [HttpPost("{userId:guid}/deactivate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Deactivate(Guid userId, CancellationToken cancellationToken)
+    {
+        var actorId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        await _profileService.DeactivateAsync(actorId, userId, cancellationToken);
+        return NoContent();
+    }
+
+    [Authorize]
+    [Authorize(Roles = "Administrator")]
     [HttpPost("{userId:guid}/reactivate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

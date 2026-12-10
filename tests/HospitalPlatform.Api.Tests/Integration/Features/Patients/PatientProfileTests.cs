@@ -108,9 +108,10 @@ public class PatientProfileTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task VerifyIdentity_RecordsReceptionistAndOnlyActivatesPendingPatient(bool suspendFirst)
+    [InlineData(null, AccountStatus.Active)]
+    [InlineData("suspend", AccountStatus.Suspended)]
+    [InlineData("deactivate", AccountStatus.Deactivated)]
+    public async Task VerifyIdentity_RecordsReceptionistAndOnlyActivatesPendingPatient(string? blockAction, AccountStatus expectedStatus)
     {
         const string identification = "01234567";
         var patient = await RegisterPatientAsync(identification);
@@ -122,10 +123,10 @@ public class PatientProfileTests : IAsyncLifetime
         await AuthenticateAsync(administrator.NationalIdentificationNumber!);
         using var forbidden = await client.PostAsync(verifyPath, null);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        if (suspendFirst)
+        if (blockAction is not null)
         {
-            using var suspension = await client.PostAsync($"/api/users/{patient.UserId}/suspend", null);
-            Assert.Equal(HttpStatusCode.NoContent, suspension.StatusCode);
+            using var blocked = await client.PostAsync($"/api/users/{patient.UserId}/{blockAction}", null);
+            Assert.Equal(HttpStatusCode.NoContent, blocked.StatusCode);
             using var unverified = await client.PostAsync(reactivatePath, null);
             Assert.Equal(HttpStatusCode.Conflict, unverified.StatusCode);
         }
@@ -155,9 +156,9 @@ public class PatientProfileTests : IAsyncLifetime
         Assert.Equal(receptionist.Id, storedPatient.IdentityVerifiedByUserId);
         Assert.NotNull(storedPatient.IdentityVerifiedAt);
         var storedUser = await db.Users.AsNoTracking().SingleAsync(row => row.Id == patient.UserId);
-        Assert.Equal(suspendFirst ? AccountStatus.Suspended : AccountStatus.Active, storedUser.AccountStatus);
+        Assert.Equal(expectedStatus, storedUser.AccountStatus);
 
-        if (suspendFirst)
+        if (blockAction is not null)
         {
             await AuthenticateAsync(administrator.NationalIdentificationNumber!);
             using var reactivated = await client.PostAsync(reactivatePath, null);
@@ -166,17 +167,29 @@ public class PatientProfileTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task SuspendAndReactivate_RevokesExistingSessionsAndKeepsOwnAccountAccess()
+    [Theory]
+    [InlineData("suspend", AccountStatus.Suspended, false)]
+    [InlineData("deactivate", AccountStatus.Deactivated, false)]
+    [InlineData("deactivate", AccountStatus.Deactivated, true)]
+    public async Task BlockAndReactivate_RevokesExistingSessionsAndKeepsOwnAccountAccess(
+        string blockAction, AccountStatus expectedStatus, bool suspendFirst)
     {
         var administrator = await CreateStaffAsync(StaffRole.Administrator);
         var target = await CreateStaffAsync(StaffRole.Administrator, "22222222");
+        if (suspendFirst)
+        {
+            await AuthenticateAsync(administrator.NationalIdentificationNumber!);
+            using var suspended = await client.PostAsync($"/api/users/{target.Id}/suspend", null);
+            Assert.Equal(HttpStatusCode.NoContent, suspended.StatusCode);
+        }
         var firstSession = await AuthenticateAsync(target.NationalIdentificationNumber!);
         var secondSession = await AuthenticateAsync(target.NationalIdentificationNumber!);
 
         await AuthenticateAsync(administrator.NationalIdentificationNumber!);
-        using var suspension = await client.PostAsync($"/api/users/{target.Id}/suspend", null);
-        Assert.Equal(HttpStatusCode.NoContent, suspension.StatusCode);
+        using var transition = await client.PostAsync($"/api/users/{target.Id}/{blockAction}", null);
+        Assert.Equal(HttpStatusCode.NoContent, transition.StatusCode);
+        using var duplicate = await client.PostAsync($"/api/users/{target.Id}/{blockAction}", null);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
 
         foreach (var session in new[] { firstSession, secondSession })
         {
@@ -187,10 +200,13 @@ public class PatientProfileTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
         }
 
-        var suspendedSession = await AuthenticateAsync(target.NationalIdentificationNumber!);
+        var blockedSession = await AuthenticateAsync(target.NationalIdentificationNumber!);
         using var ownAccount = await client.GetAsync("/api/auth/session");
         Assert.Equal(HttpStatusCode.OK, ownAccount.StatusCode);
-        using var blocked = await client.PostAsync($"/api/users/{administrator.Id}/suspend", null);
+        var sessionStatus = await ownAccount.Content.ReadFromJsonAsync<CurrentSessionResponse>();
+        Assert.NotNull(sessionStatus);
+        Assert.Equal(expectedStatus, sessionStatus.AccountStatus);
+        using var blocked = await client.PostAsync($"/api/users/{administrator.Id}/{blockAction}", null);
         Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
 
         await AuthenticateAsync(administrator.NationalIdentificationNumber!);
@@ -200,7 +216,7 @@ public class PatientProfileTests : IAsyncLifetime
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", firstSession.AccessToken);
         using var stillRevoked = await client.GetAsync("/api/auth/session");
         Assert.Equal(HttpStatusCode.Unauthorized, stillRevoked.StatusCode);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", suspendedSession.AccessToken);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", blockedSession.AccessToken);
         using var restoredAccess = await client.GetAsync("/api/staff");
         Assert.Equal(HttpStatusCode.OK, restoredAccess.StatusCode);
     }

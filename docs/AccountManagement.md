@@ -7,13 +7,16 @@ All routes below require a valid bearer session and a currently Active account. 
 | Method | Path | Role | Success |
 | --- | --- | --- | --- |
 | POST | `/api/users/{userId}/suspend` | Administrator | 204 |
+| POST | `/api/users/{userId}/deactivate` | Administrator | 204 |
 | POST | `/api/users/{userId}/reactivate` | Administrator | 204 |
 
-Both operations take a User UUID and an empty body. The doctor and staff directory and detail responses already include `userId`. Use patient lookup for patient accounts.
+These operations take a User UUID and an empty body. The doctor and staff directory and detail responses already include `userId`. Use patient lookup for patient accounts.
 
 Suspension accepts PendingVerification, Active, or Deactivated accounts. It changes the account to Suspended and revokes all existing valid sessions in the same transaction. Revoked access and refresh tokens return 401. Logging in again while suspended permits limited own-account access.
 
-Reactivation accepts Suspended or Deactivated accounts. Patients must already have a completed identity verification. Reactivation never restores revoked sessions. A valid session created after suspension uses the current permissions on its next request.
+Deactivation accepts PendingVerification, Active, or Suspended accounts. It changes the account to Deactivated and revokes all existing valid sessions in the same transaction. The account, profile, identifiers, and verification record are preserved. New logins permit limited own-account access.
+
+Reactivation accepts Suspended or Deactivated accounts. Patients must already have a completed identity verification. Reactivation never restores revoked sessions. A valid session created after suspension or deactivation uses the current permissions on its next request.
 
 ## Patient lookup and verification
 

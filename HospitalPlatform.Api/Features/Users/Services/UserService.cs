@@ -23,15 +23,27 @@ public class UserService : IUserService
         _authentication = authentication;
     }
 
-    public async Task SuspendAsync(Guid actorId, Guid userId, CancellationToken cancellationToken)
+    public Task SuspendAsync(Guid actorId, Guid userId, CancellationToken cancellationToken)
+    {
+        return BlockAccountAsync(actorId, userId, AccountStatus.Suspended, cancellationToken);
+    }
+
+    public Task DeactivateAsync(Guid actorId, Guid userId, CancellationToken cancellationToken)
+    {
+        return BlockAccountAsync(actorId, userId, AccountStatus.Deactivated, cancellationToken);
+    }
+
+    private async Task BlockAccountAsync(Guid actorId, Guid userId, AccountStatus status, CancellationToken cancellationToken)
     {
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
         var user = await LockAccountForChangeAsync(actorId, userId, StaffRole.Administrator, cancellationToken);
-        if (user.AccountStatus is not (AccountStatus.PendingVerification or AccountStatus.Active or AccountStatus.Deactivated))
-            throw new ConflictException("The account cannot be suspended from its current status.");
+        if (user.AccountStatus == status)
+            throw new ConflictException(status == AccountStatus.Suspended
+                ? "The account cannot be suspended from its current status."
+                : "The account is already deactivated.");
 
         var now = DateTimeOffset.UtcNow;
-        user.AccountStatus = AccountStatus.Suspended;
+        user.AccountStatus = status;
         user.UpdatedAt = now;
         await _authentication.RevokeUserSessionsAsync(userId, now, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
