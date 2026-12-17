@@ -20,9 +20,60 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                 .HasAnnotation("ProductVersion", "10.0.12")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "btree_gist");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.HasSequence("EmployeeNumberSequence");
+
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Appointments.Models.Appointment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DoctorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EndTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("MedicalSpecialtyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("StartTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DoctorId");
+
+                    b.HasIndex("MedicalSpecialtyId");
+
+                    b.HasIndex("PatientId");
+
+                    b.ToTable("Appointments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Appointments_Status", "\"Status\" IN ('Scheduled', 'Cancelled', 'Completed')");
+
+                            t.HasCheckConstraint("CK_Appointments_TimeRange", "\"EndTime\" - \"StartTime\" = interval '30 minutes'");
+                        });
+                });
 
             modelBuilder.Entity("HospitalPlatform.Api.Features.Authentication.Models.AuthenticationSession", b =>
                 {
@@ -89,6 +140,31 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Availability.Models.DoctorAvailability", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DoctorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EndTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("StartTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DoctorId");
+
+                    b.ToTable("DoctorAvailabilities", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DoctorAvailabilities_TimeRange", "\"EndTime\" > \"StartTime\"");
+                        });
+                });
+
             modelBuilder.Entity("HospitalPlatform.Api.Features.Doctors.Models.Doctor", b =>
                 {
                     b.Property<Guid>("Id")
@@ -132,6 +208,39 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_Doctors_ProfileType", "\"ProfileType\" = 'Doctor'");
                         });
+                });
+
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Doctors.Models.DoctorSpecialty", b =>
+                {
+                    b.Property<Guid>("DoctorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MedicalSpecialtyId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("DoctorId", "MedicalSpecialtyId");
+
+                    b.HasIndex("MedicalSpecialtyId");
+
+                    b.ToTable("DoctorSpecialties");
+                });
+
+            modelBuilder.Entity("HospitalPlatform.Api.Features.MedicalSpecialties.Models.MedicalSpecialty", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MedicalSpecialties");
                 });
 
             modelBuilder.Entity("HospitalPlatform.Api.Features.Patients.Models.Patient", b =>
@@ -296,6 +405,33 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Appointments.Models.Appointment", b =>
+                {
+                    b.HasOne("HospitalPlatform.Api.Features.Doctors.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HospitalPlatform.Api.Features.MedicalSpecialties.Models.MedicalSpecialty", "MedicalSpecialty")
+                        .WithMany()
+                        .HasForeignKey("MedicalSpecialtyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HospitalPlatform.Api.Features.Patients.Models.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Doctor");
+
+                    b.Navigation("MedicalSpecialty");
+
+                    b.Navigation("Patient");
+                });
+
             modelBuilder.Entity("HospitalPlatform.Api.Features.Authentication.Models.AuthenticationSession", b =>
                 {
                     b.HasOne("HospitalPlatform.Api.Features.Users.Models.User", null)
@@ -314,6 +450,17 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Availability.Models.DoctorAvailability", b =>
+                {
+                    b.HasOne("HospitalPlatform.Api.Features.Doctors.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Doctor");
+                });
+
             modelBuilder.Entity("HospitalPlatform.Api.Features.Doctors.Models.Doctor", b =>
                 {
                     b.HasOne("HospitalPlatform.Api.Features.Users.Models.EmployeeNumberRegistration", null)
@@ -329,6 +476,25 @@ namespace HospitalPlatform.Api.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("HospitalPlatform.Api.Features.Users.Models.User", "Id", "ProfileType")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HospitalPlatform.Api.Features.Doctors.Models.DoctorSpecialty", b =>
+                {
+                    b.HasOne("HospitalPlatform.Api.Features.Doctors.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HospitalPlatform.Api.Features.MedicalSpecialties.Models.MedicalSpecialty", "MedicalSpecialty")
+                        .WithMany()
+                        .HasForeignKey("MedicalSpecialtyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Doctor");
+
+                    b.Navigation("MedicalSpecialty");
                 });
 
             modelBuilder.Entity("HospitalPlatform.Api.Features.Patients.Models.Patient", b =>

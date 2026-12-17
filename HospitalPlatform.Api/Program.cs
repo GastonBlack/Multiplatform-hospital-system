@@ -1,7 +1,10 @@
 using System.Text;
+using HospitalPlatform.Api.Features.Appointments.Services;
+using HospitalPlatform.Api.Features.Availability.Services;
 using HospitalPlatform.Api.Features.Authentication.Services;
 using HospitalPlatform.Api.Features.Authentication.Settings;
 using HospitalPlatform.Api.Features.Doctors.Services;
+using HospitalPlatform.Api.Features.MedicalSpecialties.Services;
 using HospitalPlatform.Api.Features.Patients.Services;
 using HospitalPlatform.Api.Features.Staff.Services;
 using HospitalPlatform.Api.Features.Users.Models;
@@ -35,6 +38,9 @@ builder.Services.AddDbContext<HospitalDbContext>(options =>
 // //////////////////////////////////////////
 builder.Services.AddScoped<IAuthenticationService, AuthenticationService>();
 builder.Services.AddScoped<IDoctorService, DoctorService>();
+builder.Services.AddScoped<IAppointmentService, AppointmentService>();
+builder.Services.AddScoped<IAvailabilityService, AvailabilityService>();
+builder.Services.AddScoped<IMedicalSpecialtyService, MedicalSpecialtyService>();
 builder.Services.AddScoped<IPatientService, PatientService>();
 builder.Services.AddScoped<IStaffService, StaffService>();
 builder.Services.AddScoped<IUserService, UserService>();

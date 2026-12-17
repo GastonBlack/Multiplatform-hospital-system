@@ -24,11 +24,11 @@ Use PostgreSQL timestamptz for instants and exchange API timestamps as ISO 8601 
 
 Retain the named hospital time zone separately from stored instants; timestamptz does not preserve the original named zone.
 
-A doctor available continuously from 09:00 to 18:00 has 18 potential slots before existing appointments are excluded. This is a capacity ceiling, not an automatically generated daily schedule. Shorter periods, breaks, and occupied intervals reduce availability. For periods with boundaries between grid points, return only complete grid-aligned slots that fit within the period.
+A doctor available continuously from 09:00 to 18:00 has 18 potential slots before existing appointments are excluded. This is the default for eligible doctors on weekdays through six months ahead, inclusive. Shorter periods, breaks, and occupied intervals reduce availability. For periods with boundaries between grid points, return only complete grid-aligned slots that fit within the period.
 
 Evaluate the weekday in America/Montevideo, not from the UTC date or the client's time zone.
 
-Version 1 does not maintain a holiday calendar, holiday table, or automatic holiday exclusion. Doctors create availability for concrete dates and omit periods on dates when they will not attend. No availability means no bookable slots. A weekday holiday is still bookable if a doctor has valid availability; the system does not infer holiday status.
+Version 1 does not maintain a holiday calendar, holiday table, or automatic holiday exclusion. Doctors may override the standard hours by saving availability periods for a concrete date. A weekday holiday follows the same rules.
 
 If availability has already produced appointments and the doctor will no longer attend, reception reviews and cancels affected future Scheduled appointments through the normal workflow, recording a patient-visible reason and the ADR-0011 in-app guidance. Availability may only be removed or changed after affected Scheduled appointments are handled; removing availability must not silently cancel or invalidate them.
 
@@ -43,11 +43,11 @@ If availability has already produced appointments and the doctor will no longer 
 ## Consequences
 
 - One duration and grid simplify slot calculation and validation.
-- The operating window alone does not establish a doctor's availability.
+- The operating window provides default availability for eligible doctors within the six-month booking window.
 - Backend validation must reject off-grid starts, invalid duration, and intervals outside local hospital hours.
 - Tests must cover 09:00, 17:30–18:00, rejection of an 18:00 start, off-grid starts, partial availability, occupied slots, Monday/Friday acceptance, Saturday/Sunday rejection, and equivalent timestamps expressed with different offsets.
 - Duration customization and extended opening hours would require a revised policy.
-- Doctors must omit non-working dates when creating availability; the system does not automatically recognize holidays. Tests must cover dates without availability and rejection of availability removal that invalidates Scheduled appointments.
+- Weekends and dates beyond the booking window have no bookable slots. Tests must cover automatic hours and rejection of overrides that invalidate Scheduled appointments.
 
 ## Revisit When
 

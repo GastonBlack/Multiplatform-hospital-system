@@ -1,7 +1,10 @@
+using HospitalPlatform.Api.Features.Appointments.Services;
 using HospitalPlatform.Api.Infrastructure.Http;
 using System.ComponentModel.DataAnnotations;
 using HospitalPlatform.Api.Features.Doctors.DTOs;
 using HospitalPlatform.Api.Features.Doctors.Models;
+using HospitalPlatform.Api.Features.MedicalSpecialties.DTOs;
+using HospitalPlatform.Api.Features.MedicalSpecialties.Services;
 using HospitalPlatform.Api.Features.Users.Models;
 using HospitalPlatform.Api.Features.Users.Services;
 using HospitalPlatform.Api.Features.Users.Validation;
@@ -22,11 +25,75 @@ public class DoctorService : IDoctorService
     private readonly IPasswordHasher<User> _passwordHasher;
     private readonly IUserService _userService;
 
-    public DoctorService(HospitalDbContext db, IPasswordHasher<User> passwordHasher, IUserService userService)
+    private readonly IMedicalSpecialtyService _specialties;
+    private readonly IAppointmentService _appointments;
+
+    public DoctorService(HospitalDbContext db, IPasswordHasher<User> passwordHasher, IUserService userService,
+        IMedicalSpecialtyService specialties, IAppointmentService appointments)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _userService = userService;
+        _specialties = specialties;
+        _appointments = appointments;
+    }
+
+    // //////////////////////////////////////////
+    // Specialty assignments
+    // //////////////////////////////////////////
+    public async Task<List<MedicalSpecialtyResponse>> ListSpecialtiesAsync(Guid doctorId, CancellationToken cancellationToken)
+    {
+        if (!await _db.Doctors.AnyAsync(doctor => doctor.Id == doctorId, cancellationToken))
+            throw new NotFoundException("Doctor not found.");
+
+        return await _db.DoctorSpecialties.AsNoTracking()
+            .Where(assignment => assignment.DoctorId == doctorId)
+            .OrderBy(assignment => assignment.MedicalSpecialty.Name)
+            .ThenBy(assignment => assignment.MedicalSpecialtyId)
+            .Select(assignment => new MedicalSpecialtyResponse(
+                assignment.MedicalSpecialtyId, assignment.MedicalSpecialty.Name, assignment.MedicalSpecialty.IsActive))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task AssignSpecialtyAsync(Guid doctorId, Guid specialtyId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        await LockSpecialtyAssignmentAsync(doctorId, specialtyId, cancellationToken);
+
+        if (!await _db.DoctorSpecialties.AnyAsync(
+                assignment => assignment.DoctorId == doctorId && assignment.MedicalSpecialtyId == specialtyId, cancellationToken))
+        {
+            _db.DoctorSpecialties.Add(new DoctorSpecialty { DoctorId = doctorId, MedicalSpecialtyId = specialtyId });
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task RemoveSpecialtyAsync(Guid doctorId, Guid specialtyId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        await LockSpecialtyAssignmentAsync(doctorId, specialtyId, cancellationToken);
+
+        if (await _appointments.HasFutureScheduledForSpecialtyAsync(doctorId, specialtyId, cancellationToken))
+            throw new ConflictException("Cancel future scheduled appointments for this specialty before removing the assignment.");
+
+        await _db.DoctorSpecialties
+            .Where(assignment => assignment.DoctorId == doctorId && assignment.MedicalSpecialtyId == specialtyId)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task LockSpecialtyAssignmentAsync(Guid doctorId, Guid specialtyId, CancellationToken cancellationToken)
+    {
+        await _specialties.LockForAssignmentAsync(specialtyId, cancellationToken);
+        var doctor = await _db.Doctors.FromSqlInterpolated(
+            $"SELECT * FROM \"Doctors\" WHERE \"Id\" = {doctorId} FOR UPDATE")
+            .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+
+        if (doctor is null)
+            throw new NotFoundException("Doctor not found.");
     }
 
     // //////////////////////////////////////////

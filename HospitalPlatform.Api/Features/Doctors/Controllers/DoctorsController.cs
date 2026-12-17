@@ -1,5 +1,6 @@
 using HospitalPlatform.Api.Features.Doctors.DTOs;
 using HospitalPlatform.Api.Features.Doctors.Services;
+using HospitalPlatform.Api.Features.MedicalSpecialties.DTOs;
 using HospitalPlatform.Api.Infrastructure.Http;
 using HospitalPlatform.Api.Infrastructure.Middleware.Responses;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +26,33 @@ public class DoctorsController : ControllerBase
     // //////////////////////////////////////////
     // Directory
     // //////////////////////////////////////////
+    [Authorize(Roles = "Administrator")]
+    [HttpGet("{doctorId:guid}/specialties")]
+    public Task<List<MedicalSpecialtyResponse>> ListSpecialties(Guid doctorId, CancellationToken cancellationToken)
+    {
+        return _service.ListSpecialtiesAsync(doctorId, cancellationToken);
+    }
+
+    [Authorize(Roles = "Administrator")]
+    [HttpPut("{doctorId:guid}/specialties/{specialtyId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AssignSpecialty(Guid doctorId, Guid specialtyId, CancellationToken cancellationToken)
+    {
+        await _service.AssignSpecialtyAsync(doctorId, specialtyId, cancellationToken);
+        return NoContent();
+    }
+
+    [Authorize(Roles = "Administrator")]
+    [HttpDelete("{doctorId:guid}/specialties/{specialtyId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoveSpecialty(Guid doctorId, Guid specialtyId, CancellationToken cancellationToken)
+    {
+        await _service.RemoveSpecialtyAsync(doctorId, specialtyId, cancellationToken);
+        return NoContent();
+    }
+
     [Authorize(Roles = "Administrator")]
     [HttpGet]
     [ProducesResponseType<PagedResponse<DoctorDirectoryItem>>(StatusCodes.Status200OK)]
