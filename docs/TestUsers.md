@@ -132,3 +132,18 @@ docker compose run --rm api-init
 | Default Administrator | `ADMIN_IDENTIFICATION_NUMBER` from `.env` | administrator0101@gmail.com | Staff | Administrator | Active |
 
 The initial administrator uses `ADMIN_PASSWORD`, not `TEST_ACCOUNT_PASSWORD`. Its actual identification and password come from local configuration and are not published here. This account is created only when no Administrator profile exists; the seed does not reset an existing administrator.
+
+## Seeded medical specialties
+
+| Specialty | Doctors |
+| --- | --- |
+| Cardiology | Alice Doctor (`80000001`), Test Doctor 01 (`80100001`) |
+| General Medicine | Test Doctor 01 (`80100001`) |
+| Dermatology | Test Doctor 02 (`80100002`) |
+| Endocrinology | Test Doctor 03 (`80100003`) |
+| Gastroenterology | Test Doctor 04 (`80100004`) |
+| Neurology | Test Doctor 06 (`80100006`) |
+| Ophthalmology | Test Doctor 07 (`80100007`) |
+| Pediatrics | Test Doctor 08 (`80100008`) |
+
+Eligible seed doctors are available automatically on weekdays from 09:00 to 18:00 in America/Montevideo, up to six months ahead. Frank Patient (`80000006`) is active and already verified.

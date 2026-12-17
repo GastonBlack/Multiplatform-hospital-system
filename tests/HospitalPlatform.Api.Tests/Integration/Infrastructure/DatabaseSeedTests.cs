@@ -148,6 +148,26 @@ public class DatabaseSeedTests : IAsyncLifetime
         Assert.Equal(34, await db.Staff.CountAsync());
         Assert.Equal(33, await db.Patients.CountAsync());
         Assert.Equal(66, await db.EmployeeNumbers.CountAsync());
+        Assert.Equal(new[] { "Cardiology", "Dermatology", "Endocrinology", "Gastroenterology", "General Medicine", "Neurology", "Ophthalmology", "Pediatrics" }, await db.MedicalSpecialties
+            .Where(specialty => specialty.IsActive).OrderBy(specialty => specialty.Name).Select(specialty => specialty.Name).ToArrayAsync());
+        var assignments = await (
+            from assignment in db.DoctorSpecialties
+            join user in db.Users on assignment.Doctor.UserId equals user.Id
+            orderby user.NationalIdentificationNumber, assignment.MedicalSpecialty.Name
+            select user.NationalIdentificationNumber + ": " + assignment.MedicalSpecialty.Name
+        ).ToArrayAsync();
+        Assert.Equal(new[]
+        {
+            "80000001: Cardiology",
+            "80100001: Cardiology",
+            "80100001: General Medicine",
+            "80100002: Dermatology",
+            "80100003: Endocrinology",
+            "80100004: Gastroenterology",
+            "80100006: Neurology",
+            "80100007: Ophthalmology",
+            "80100008: Pediatrics"
+        }, assignments);
         var patients = await db.Patients.Join(db.Users, patient => patient.UserId, user => user.Id, (patient, user) => new { Patient = patient, User = user }).ToListAsync();
         foreach (var patient in patients)
         {

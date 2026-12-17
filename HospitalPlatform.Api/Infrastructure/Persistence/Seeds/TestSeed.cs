@@ -1,4 +1,5 @@
 using HospitalPlatform.Api.Features.Doctors.Models;
+using HospitalPlatform.Api.Features.MedicalSpecialties.Models;
 using System.Globalization;
 using HospitalPlatform.Api.Features.Patients.Models;
 using HospitalPlatform.Api.Features.Staff.Models;
@@ -90,5 +91,48 @@ public static class TestSeed
         }
 
         await db.SaveChangesAsync();
+        await SeedMedicalSpecialtiesAsync(db);
+    }
+
+    private static async Task SeedMedicalSpecialtiesAsync(HospitalDbContext db)
+    {
+        (Guid Id, string Name, string[] DoctorIdentifications)[] specialties =
+        [
+            (new Guid("32833083-a269-4e0f-8ce7-c90ca3efe92d"), "Cardiology", ["80000001", "80100001"]),
+            (new Guid("39b6fec1-6d47-4bd0-9723-404e3f3cfa90"), "General Medicine", ["80100001"]),
+            (new Guid("138c8b90-156b-4d4e-8316-b956232336b3"), "Dermatology", ["80100002"]),
+            (new Guid("08841b94-9067-4ad0-8d3a-e45dfad07359"), "Endocrinology", ["80100003"]),
+            (new Guid("96241e64-d23c-4b6e-925a-571ae008eb40"), "Gastroenterology", ["80100004"]),
+            (new Guid("39eab365-55f2-41b2-9621-37f84b2de5fc"), "Neurology", ["80100006"]),
+            (new Guid("ecf9cc22-efe5-43fe-8aa8-787c6c9b5c96"), "Ophthalmology", ["80100007"]),
+            (new Guid("05a0ff17-db49-434f-8374-f2923489e61d"), "Pediatrics", ["80100008"])
+        ];
+
+        foreach (var specialty in specialties)
+        {
+            if (!await db.MedicalSpecialties.AnyAsync(existing => existing.Id == specialty.Id))
+                db.MedicalSpecialties.Add(new MedicalSpecialty { Id = specialty.Id, Name = specialty.Name });
+        }
+        await db.SaveChangesAsync();
+
+        var identifications = specialties.SelectMany(specialty => specialty.DoctorIdentifications).Distinct().ToArray();
+        var doctors = await (
+            from doctor in db.Doctors
+            join user in db.Users on doctor.UserId equals user.Id
+            where user.NationalIdentificationNumber != null && identifications.Contains(user.NationalIdentificationNumber)
+            select new { doctor.Id, user.NationalIdentificationNumber }
+        ).ToDictionaryAsync(doctor => doctor.NationalIdentificationNumber!, doctor => doctor.Id);
+
+        foreach (var specialty in specialties)
+        {
+            foreach (var identification in specialty.DoctorIdentifications)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "DoctorSpecialties" ("DoctorId", "MedicalSpecialtyId")
+                    VALUES ({doctors[identification]}, {specialty.Id})
+                    ON CONFLICT ("DoctorId", "MedicalSpecialtyId") DO NOTHING
+                    """);
+            }
+        }
     }
 }
